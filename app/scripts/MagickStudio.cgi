@@ -3807,18 +3807,17 @@ sub Trailer
           </a>
         </div>
       </div>
-      <!-- Banner Ad Container -->
-      <div class="text-center px-0 px-md-2 mb-4" style="min-height: 280px;">
-        <ins class="adsbygoogle"
-             style="display:block"
-             data-ad-format="auto"
-             data-ad-client="ca-pub-3129977114552745"
-             data-full-width-responsive="true"
-             data-ad-slot="1083537442"></ins>
-        <script>
-             (adsbygoogle = window.adsbygoogle || []).push({});
-        </script>
-      </div>
+        <!-- Minimal Right-Column Ad Container -->
+        <div class="text-center px-md-2 mb-4" style="min-height: 250px;">
+          <ins class="adsbygoogle"
+               style="display:block"
+               data-ad-client="ca-pub-3129977114552745"
+               data-ad-slot="1083537442"
+               data-ad-format="auto"></ins>
+          <script>
+               (adsbygoogle = window.adsbygoogle || []).push({});
+          </script>
+        </div>
     </aside>
   </div>
 </div>

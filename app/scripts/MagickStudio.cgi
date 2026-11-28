@@ -3273,6 +3273,7 @@ sub Header
       "<link rel=\"shortcut icon\" href=\"$DocumentDirectory/images/wand.ico\" type=\"image/x-icon\"/>",
       "<link rel=\"preload\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" as=\"style\" crossorigin=\"anonymous\">",
       "<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" crossorigin=\"anonymous\">",
+      "<style>.im-ad-slot{background-color:var(--bs-tertiary-bg);border:1px solid var(--bs-border-color-translucent);border-radius:0.75rem;padding:0.75rem;margin-bottom:1.5rem;}.im-ad-container{min-height:90px;display:flex;align-items:center;justify-content:center;overflow:hidden;}</style>",
       "<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745\" crossorigin=\"anonymous\"></script>"
     ],
   ), "\n";
@@ -3312,7 +3313,7 @@ sub Header
       setTheme(savedTheme);
     });
   </script>
-  <nav class="navbar navbar-expand-md navbar-dark bg-dark mb-4 fixed-top shadow-sm">
+  <nav class="navbar navbar-expand-md navbar-dark bg-dark mb-3 fixed-top shadow-sm">
   <div class="container-xl">
     <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="$DocumentDirectory/">
       <img id="icon" alt="ImageMagick Online Studio" width="32" height="32" src="$DocumentDirectory/images/wand.png"/>
@@ -3398,10 +3399,24 @@ sub Header
   </div>
   </nav>
 
-<div class="container-xl px-4 pt-5 mt-4">
+<div class="container-xl px-4 pt-5 mt-3">
   <div class="row">
     <!-- Main Content Column (~80% width on large screens) -->
     <main role="main" class="col-lg-9 px-3">
+      <!-- Optimal In-Content Ad Slot (Unlabeled, Theme-Aware & CLS-Safe) -->
+      <aside class="im-ad-slot" aria-label="Advertisement">
+        <div class="im-ad-container">
+          <ins class="adsbygoogle"
+               style="display:block; width:100%;"
+               data-ad-client="ca-pub-3129977114552745"
+               data-ad-slot="1083537442"
+               data-ad-format="horizontal"
+               data-full-width-responsive="true"></ins>
+          <script>
+               (adsbygoogle = window.adsbygoogle || []).push({});
+          </script>
+        </div>
+      </aside>
 XXX
   ;
 }
@@ -3807,17 +3822,6 @@ sub Trailer
           </a>
         </div>
       </div>
-        <!-- Minimal Right-Column Ad Container -->
-        <div class="text-center px-md-2 mb-4" style="min-height: 250px;">
-          <ins class="adsbygoogle"
-               style="display:block"
-               data-ad-client="ca-pub-3129977114552745"
-               data-ad-slot="1083537442"
-               data-ad-format="auto"></ins>
-          <script>
-               (adsbygoogle = window.adsbygoogle || []).push({});
-          </script>
-        </div>
     </aside>
   </div>
 </div>

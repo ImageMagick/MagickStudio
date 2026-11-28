@@ -1569,7 +1569,7 @@ XXX
   #
   # Image upload form.
   #
-  RestoreQueryState($q->param('SessionID'),$q->param('Path'),'FileTransfer');
+  RestoreQueryState(scalar $q->param('SessionID'),$q->param('Path'),'FileTransfer');
   print $q->start_form(-method=>'POST');
   print $q->hidden(-name=>'CacheID'), "\n";
   print $q->hidden(-name=>'SessionID'), "\n";
@@ -2899,7 +2899,7 @@ sub FileTransfer
   #
   # Read image.
   #
-  SaveQueryState($q->param('SessionID'),'FileTransfer');
+  SaveQueryState(scalar $q->param('SessionID'),'FileTransfer');
   $path=Untaint(scalar $q->param('Path'));
   chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
   $image=Image::Magick->new;

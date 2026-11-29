@@ -698,24 +698,13 @@ sub Comment
   #
   # Show comments.
   #
-  $|=1;
-  print $q->header(-charset=>'UTF-8');
-  print $q->start_html(-title=>"ImageMagick Studio Comment Form",
-    -style=>{-src=>"$DocumentDirectory/assets/magick-css.php"},
-    -author=>$ContactInfo,-bgcolor=>'#FFFFFF',-encoding=>'UTF-8'), "\n";
+  Header("ImageMagick Studio Comment Form");
   print <<XXX;
-<div class="text-center my-4">
-  <a href="$SponsorURL" target="sponsor">
-    <img src="$DocumentDirectory/images/$SponsorIcon" alt="[sponsor]" class="float-end img-fluid ms-3" />
-  </a>
-  <img alt="ImageMagick Studio" src="$DocumentDirectory/images/magick.png" class="img-fluid" width="114" height="118" />
-</div>
-<hr class="my-4" />
-<div class="card shadow-sm border-0 mb-4">
+<div class="card shadow-sm mb-4">
   <div class="card-body p-4">
     <h5 class="fw-bold mb-3">Comment Received</h5>
     <div class="p-3 bg-body-tertiary rounded mb-3 border">
-      <pre class="mb-0 overflow-auto" style="max-height: 50vh;"><code>@{[ $q->param('Comment') ]}</code></pre>
+      <pre class="mb-0 overflow-auto" style="max-height: 50vh;"><code>@{[ $q->escapeHTML($q->param('Comment')) ]}</code></pre>
     </div>
     <div class="alert alert-info border-0 mb-0">An administrator will review your comment soon. Thank you!</div>
   </div>
@@ -733,20 +722,9 @@ sub CommentForm
   #
   # Display Comment form.
   #
-  $|=1;
-  print $q->header(-charset=>'UTF-8');
-  print $q->start_html(-title=>"ImageMagick Studio Comment Form",
-    -style=>{-src=>"$DocumentDirectory/assets/magick-css.php"},
-    -author=>$ContactInfo,-bgcolor=>'#FFFFFF',-encoding=>'UTF-8'), "\n";
+  Header("ImageMagick Studio Comment Form");
   print <<XXX;
-<div class="text-center my-4">
-  <a href="$SponsorURL" target="sponsor">
-    <img src="$DocumentDirectory/images/$SponsorIcon" alt="[sponsor]" class="float-end img-fluid ms-3" />
-  </a>
-  <img alt="ImageMagick Studio" src="$DocumentDirectory/images/magick.png" class="img-fluid" width="114" height="118" />
-</div>
-<hr class="my-4" />
-<div class="card shadow-sm border-0 mb-4">
+<div class="card shadow-sm mb-4">
   <div class="card-body p-4">
     <h5 class="fw-bold mb-2">Send Feedback</h5>
     <p class="text-secondary mb-0">If you have comments or problems with <code>ImageMagick Studio</code>, submit your details below. Include a valid email address if you require a response.</p>
@@ -762,14 +740,14 @@ XXX
   print $q->hidden(-name=>'ToolType'), "\n";
   print $q->hidden(-name=>'Name'), "\n";
   print $q->hidden(-name=>'Magick'), "\n";
-  
-  print "<div class=\"card shadow-sm border-0 mb-4\">\n";
+
+  print "<div class=\"card shadow-sm mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textarea(-class=>'form-control',-name=>'Comment',-columns=>50,-rows=>10,-placeholder=>'Comment',-style=>'height: 180px;'), "\n";
+  print $q->textarea(-class=>'form-control',-id=>'Comment',-name=>'Comment',-columns=>50,-rows=>10,-placeholder=>'Comment',-style=>'height: 180px;'), "\n";
   print "<label for=\"Comment\">Your Comment</label>\n";
   print "</div>\n";
-  
+
   print "<div class=\"d-flex gap-2\">\n";
   print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'send'), "\n";
   print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
@@ -777,8 +755,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   print $q->end_form, "\n";
-  print $q->end_html;
-  die "FCGI_DONE\n";
+  Trailer(undef);
 }
 
 #
@@ -3261,10 +3238,11 @@ sub Header
   print $q->header(-charset=>'UTF-8',expires=>$ExpireCache,@attributes), "\n";
   print $q->start_html(
     -meta=>{
-      'charset'=>'utf-8', 
+      'charset'=>'utf-8',
       'viewport'=>'width=device-width, initial-scale=1, viewport-fit=cover'
     },
     -title=>$title,-author=>$ContactInfo,-encoding=>'UTF-8',
+    -class=>'bg-body text-body d-flex flex-column min-vh-100',
     -style=>{
       -src=>"$DocumentDirectory/assets/magick-css.php"
     },
@@ -3273,7 +3251,32 @@ sub Header
       "<link rel=\"shortcut icon\" href=\"$DocumentDirectory/images/wand.ico\" type=\"image/x-icon\"/>",
       "<link rel=\"preload\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" as=\"style\" crossorigin=\"anonymous\">",
       "<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" crossorigin=\"anonymous\">",
-      "<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745\" crossorigin=\"anonymous\"></script>"
+      "<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745\" crossorigin=\"anonymous\"></script>",
+      "<style>
+        html { scroll-behavior: smooth; }
+        body { padding-top: 4.5rem; }
+        .card { border: 1px solid var(--bs-border-color-translucent) !important; }
+        main table td { padding: 0.35rem 0.75rem 0.35rem 0; vertical-align: middle; }
+        main table td label { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+        .sidebar-sticky { position: sticky; top: 5.5rem; }
+        #backToTopBtn {
+          position: fixed;
+          bottom: 1.5rem;
+          right: 1.5rem;
+          z-index: 1050;
+          width: 2.85rem;
+          height: 2.85rem;
+          opacity: 0;
+          visibility: hidden;
+          transform: translateY(10px);
+          transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
+        }
+        #backToTopBtn.show {
+          opacity: 1;
+          visibility: visible;
+          transform: translateY(0);
+        }
+      </style>"
     ],
   ), "\n";
   $script=$q->script_name;
@@ -3305,14 +3308,16 @@ sub Header
         dark: '🌙',
         auto: '🌓'
       };
-      document.getElementById('currentThemeIcon').textContent = iconMap[theme] || '🌓';
+      const el = document.getElementById('currentThemeIcon');
+      if (el) el.textContent = iconMap[theme] || '🌓';
     }
-    document.addEventListener('DOMContentLoaded', () => {
+    (function() {
       const savedTheme = localStorage.getItem('theme') || 'auto';
-      setTheme(savedTheme);
-    });
+      document.documentElement.setAttribute('data-bs-theme', savedTheme === 'auto' ? getSystemTheme() : savedTheme);
+      document.addEventListener('DOMContentLoaded', () => updateThemeIcon(savedTheme));
+    })();
   </script>
-  <nav class="navbar navbar-expand-md navbar-dark bg-dark mb-4 fixed-top shadow-sm">
+  <nav class="navbar navbar-expand-md navbar-dark bg-dark fixed-top shadow-sm border-bottom border-secondary border-opacity-25">
   <div class="container-xl">
     <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="$DocumentDirectory/">
       <img id="icon" alt="ImageMagick Online Studio" width="32" height="32" src="$DocumentDirectory/images/wand.png"/>
@@ -3339,7 +3344,7 @@ sub Header
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle $tools{'Effects'} $tools{'F/X'} $tools{'Enhance'} $tools{'Colormap'}" href="#" id="effects" data-bs-toggle="dropdown" aria-expanded="false">Effects</a>
+          <a class="nav-link dropdown-toggle $tools{'Effects'} $tools{'FX'} $tools{'Enhance'} $tools{'Colormap'}" href="#" id="effects" data-bs-toggle="dropdown" aria-expanded="false">Effects</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="effects">
             <li><a class="dropdown-item" href="$url;ToolType=Effects">Effects</a></li>
             <li><a class="dropdown-item" href="$url;ToolType=FX">F/X</a></li>
@@ -3384,13 +3389,13 @@ sub Header
           <button class="btn btn-success btn-sm fw-semibold px-3" type="submit">Download</button>
         </form>
         <div class="dropdown">
-          <a class="nav-link dropdown-toggle px-2" href="#" id="themeDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <button class="btn btn-link nav-link dropdown-toggle px-2 text-light" type="button" id="themeDropdown" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Color theme">
             <span id="currentThemeIcon">🌓</span>
-          </a>
+          </button>
           <ul class="dropdown-menu dropdown-menu-end shadow border-0" aria-labelledby="themeDropdown">
-            <li><a class="dropdown-item" href="#" onclick="setTheme('light')">☀️ Light</a></li>
-            <li><a class="dropdown-item" href="#" onclick="setTheme('dark')">🌙 Dark</a></li>
-            <li><a class="dropdown-item" href="#" onclick="setTheme('auto')">🌓 Auto</a></li>
+            <li><button type="button" class="dropdown-item" onclick="setTheme('light')">☀️ Light</button></li>
+            <li><button type="button" class="dropdown-item" onclick="setTheme('dark')">🌙 Dark</button></li>
+            <li><button type="button" class="dropdown-item" onclick="setTheme('auto')">🌓 Auto</button></li>
           </ul>
         </div>
       </div>
@@ -3398,10 +3403,10 @@ sub Header
   </div>
   </nav>
 
-<div class="container-xl px-4 pt-5 mt-4">
-  <div class="row">
-    <!-- Main Content Column (~80% width on large screens) -->
-    <main role="main" class="col-lg-9 px-3">
+<div class="container-xl px-3 px-md-4 pt-3 flex-grow-1">
+  <div class="row g-4">
+    <!-- Main Content Column -->
+    <main role="main" class="col-lg-9">
 XXX
   ;
 }
@@ -3663,11 +3668,8 @@ XXX
   my @filter_types=Image::Magick->QueryOption('filter');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Primitive',-values=>[@filter_types]), "\n";
-  print "<label for=\"Primitive\">Filter</label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
+  print $q->popup_menu(-class=>'form-select',-id=>'FilterType',-name=>'FilterType',-values=>[@filter_types]), "\n";
+  print "<label for=\"FilterType\">Filter</label>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->textfield(-class=>'form-control',-name=>'SupportFactor',-size=>25,-value=>'0.0',-placeholder=>'Support'), "\n";
@@ -3790,34 +3792,36 @@ sub Trailer
 {
   my($display) = @_;
 
-  my($home, $load_average, $url);
+  my($home, $load_average, $status_label, $url);
 
   print <<XXX;
     </main>
 
-    <!-- Sidebar Column (~20% width on large screens) -->
-    <aside class="col-lg-3 px-3">
-      <!-- Sponsor Card -->
-      <div class="card im-card mb-4 overflow-hidden border-0 bg-gradient bg-primary bg-opacity-10">
-        <div class="card-body p-3 text-center">
-          <img src="https://imagemagick.org/image/wizard.jpg" alt="ImageMagick Wizard" class="rounded shadow mb-3 img-fluid" style="max-height: 200px;">
-          <p class="small text-body-secondary mb-3">Help sustain the free Magick Online Studio service.</p>
-          <a href="https://github.com/sponsors/ImageMagick" target="_blank" rel="noopener" class="btn btn-sm btn-dark w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
-            ❤️ Sponsor
-          </a>
+    <!-- Sidebar Column -->
+    <aside class="col-lg-3">
+      <div class="sidebar-sticky">
+        <!-- Sponsor Card -->
+        <div class="card im-card mb-4 overflow-hidden bg-gradient bg-primary bg-opacity-10 shadow-sm">
+          <div class="card-body p-3 text-center">
+            <img src="https://imagemagick.org/image/wizard.jpg" alt="ImageMagick Wizard" class="rounded shadow-sm mb-3 img-fluid" style="max-height: 190px;">
+            <p class="small text-body-secondary mb-3">Help sustain the free Magick Online Studio service.</p>
+            <a href="https://github.com/sponsors/ImageMagick" target="_blank" rel="noopener" class="btn btn-sm btn-dark w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
+              ❤️ Sponsor
+            </a>
+          </div>
         </div>
-      </div>
-      <!-- Banner Ad Container -->
-      <div class="text-center px-0 px-md-2 mb-4" style="min-height: 280px;">
-        <ins class="adsbygoogle"
-             style="display:block"
-             data-ad-format="auto"
-             data-ad-client="ca-pub-3129977114552745"
-             data-full-width-responsive="true"
-             data-ad-slot="1083537442"></ins>
-        <script>
-             (adsbygoogle = window.adsbygoogle || []).push({});
-        </script>
+        <!-- Banner Ad Container -->
+        <div class="text-center mb-4" style="min-height: 280px;">
+          <ins class="adsbygoogle"
+               style="display:block"
+               data-ad-format="auto"
+               data-ad-client="ca-pub-3129977114552745"
+               data-full-width-responsive="true"
+               data-ad-slot="1083537442"></ins>
+          <script>
+               (adsbygoogle = window.adsbygoogle || []).push({});
+          </script>
+        </div>
       </div>
     </aside>
   </div>
@@ -3825,18 +3829,25 @@ sub Trailer
 XXX
   ;
   #
-  # Display home and comment icon.
+  # Display server health indicator and session thumbnails.
   #
   $url=$q->script_name;
   $load_average=GetLoadAverage();
   $home="$DocumentDirectory/images/home-go.png";
-  $home="$DocumentDirectory/images/home-caution.png"
-    if $load_average >= ($LoadAverageThreshold/3);
-  $home="$DocumentDirectory/images/home-stop.png"
-    if $load_average >= (2*$LoadAverageThreshold/3);
+  $status_label="Normal";
+  if ($load_average >= (2*$LoadAverageThreshold/3))
+    {
+      $home="$DocumentDirectory/images/home-stop.png";
+      $status_label="High Load";
+    }
+  elsif ($load_average >= ($LoadAverageThreshold/3))
+    {
+      $home="$DocumentDirectory/images/home-caution.png";
+      $status_label="Moderate Load";
+    }
   print <<XXX;
   <footer class="mt-5 py-4 border-top bg-body-tertiary">
-  <div class="container text-center">
+  <div class="container-xl text-center">
 XXX
   ;
   if ($display)
@@ -3855,7 +3866,7 @@ XXX
           ($width,$height)=$image->Ping("$filename" . '[0]');
           $url=substr($path,length($DocumentRoot));
           print "<div class=\"d-inline-block me-2 mb-3\">\n";
-          print "<img alt=\"image icon\" src=\"$url/MagickStudio.gif\" ",
+          print "<img alt=\"Current image thumbnail\" title=\"Active Image\" src=\"$url/MagickStudio.gif\" ",
             "border=\"0\" width=\"$width\" height=\"$height\" ",
             "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
         }
@@ -3865,22 +3876,58 @@ XXX
         {
           ($width,$height)=$image->Ping("$filename" . '[0]');
           print "<div class=\"d-inline-block mb-3\">\n";
-          print "<img alt=\"clipboard icon\" src=\"$DocumentDirectory/",
+          print "<img alt=\"Clipboard image thumbnail\" title=\"Clipboard Image\" src=\"$DocumentDirectory/",
             "clipboard/", $q->param('SessionID'), ".gif\" border=\"0\" ",
             "width=\"$width\" height=\"$height\" ",
             "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
         }
     }
   print <<XXX;
-    <div class="mb-2">
-      <a href="#" class="text-decoration-none me-2">Back to top</a> •
-      <a href="https://github.com/ImageMagick/ImageMagick/discussions" class="text-decoration-none mx-2">Community</a>
+    <div class="d-flex flex-wrap justify-content-center align-items-center gap-3 mb-2 small">
+      <a href="#top" onclick="window.scrollTo({top: 0, behavior: 'smooth'}); return false;" class="text-decoration-none">Back to top</a>
+      <span class="text-body-tertiary">&bull;</span>
+      <a href="https://github.com/ImageMagick/ImageMagick/discussions" target="_blank" rel="noopener" class="text-decoration-none">Community</a>
+      <span class="text-body-tertiary">&bull;</span>
+      <span class="text-body-secondary d-inline-flex align-items-center gap-1" title="Server Load: $load_average">
+        <img src="$home" alt="Server status: $status_label" width="14" height="14" />
+        <span>Status: $status_label</span>
+      </span>
     </div>
     <p class="text-secondary small mb-0">&copy; 1999 ImageMagick Studio LLC</p>
   </div>
   </footer>
+
+  <!-- Floating Back to Top Button (Bottom Right) -->
+  <button type="button"
+          id="backToTopBtn"
+          class="btn btn-primary rounded-circle shadow d-flex align-items-center justify-content-center"
+          aria-label="Back to top"
+          title="Back to top">
+    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill-rule="evenodd" d="M8 15a.5.5 0 0 0 .5-.5V2.707l3.146 3.147a.5.5 0 0 0 .708-.708l-4-4a.5.5 0 0 0-.708 0l-4 4a.5.5 0 1 0 .708.708L7.5 2.707V14.5a.5.5 0 0 0 .5.5z"/>
+    </svg>
+  </button>
+
   <!-- Javascript assets -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+  <script>
+    (function() {
+      const backToTopBtn = document.getElementById('backToTopBtn');
+      if (!backToTopBtn) return;
+      const toggleVisibility = () => {
+        if (window.scrollY > 240) {
+          backToTopBtn.classList.add('show');
+        } else {
+          backToTopBtn.classList.remove('show');
+        }
+      };
+      window.addEventListener('scroll', toggleVisibility, { passive: true });
+      backToTopBtn.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      toggleVisibility();
+    })();
+  </script>
 XXX
   ;
   if ($Debug)
@@ -3890,7 +3937,7 @@ XXX
       #
       # Display debugging information for an administrator.
       #
-      print "<div class=\"card shadow-sm border-0 my-4 text-start\"><div class=\"card-body p-4\">\n";
+      print "<div class=\"container-xl\"><div class=\"card shadow-sm my-4 text-start\"><div class=\"card-body p-4\">\n";
       print "<h5 class=\"fw-bold mb-3\">CGI State Information</h5>\n";
       print "<ul class=\"list-group list-group-flush small\">\n";
       print "<li class=\"list-group-item\"><strong>Script:</strong> ", $0, "</li>\n";
@@ -3926,7 +3973,7 @@ XXX
       print "<li><code>environment</code>: ", $q->http(), "</li>\n";
       print "<li><code>time stamp</code>: ", scalar(localtime), "</li>\n";
       print "</ul>\n";
-      print "</div></div>\n";
+      print "</div></div></div>\n";
     }
   print $q->end_html;
   die "FCGI_DONE\n";

@@ -49,58 +49,658 @@
 #
 #
 
-BEGIN {
-  use File::Basename;
-  $dir=dirname($0);
-  chdir $dir or die "Can't chdir to $dir: $!\n";
-  # safe now
-  push @INC, '.';
-}
+use strict;
+use warnings;
+no warnings qw(uninitialized numeric);
+
+use Cwd qw(abs_path);
+use File::Basename qw(dirname);
+use lib dirname(abs_path(__FILE__));
 
 use CGI::Fast;
-use CGI::Carp qw/fatalsToBrowser/;
-use Sys::Hostname;
+use CGI::Carp;
 use Cache::FastMmap;
-use Fcntl qw(:flock);
-use Socket qw(inet_pton AF_INET6);
-use JSON::PP qw(encode_json);
+use Digest::SHA3;
 use Encode qw(encode_utf8);
+use Fcntl qw(:flock :seek);
+use File::Copy qw(copy);
+use File::Path qw(rmtree);
+use HTTP::Request;
+use HTTP::Response;
+use Image::Magick;
+use JSON::PP qw(encode_json);
+use LWP::MediaTypes qw(media_suffix);
+use LWP::UserAgent;
+use Socket qw(:addrinfo inet_aton inet_ntoa inet_pton unpack_sockaddr_in
+  unpack_sockaddr_in6 AF_INET AF_INET6 SOCK_STREAM);
+use URI;
+use URI::Escape qw(uri_escape uri_unescape);
+use URI::URL;
 use MagickStudio;
-use strict;
 
 #
 # Global variable declarations.
 #
-my($action, %Functions, $header, $length, $prefix, $q, $request_count, %seen,
-   $timer, $user_agent);
+my($action, $fetch_count, %Functions, $header, $length, $prefix, $q,
+   $request_count, %seen, $timer);
 my $LastExpireSweep=0;  # time of the last expiry sweep (throttled to once a minute)
 
-our($ContactInfo, $Debug, $DefaultFont, $DocumentDirectory, $DocumentRoot, $ExampleImage,
-    $ExpireCache, $ExpireThreshold, $HashDigestSalt, $IconSize, $LoadAverageThreshold,
-    $MaxFilesize, $MaxImageArea, $MaxImageExtent, $MaxWorkFiles, $MinExpireAge, $RateLimitWindow,
-    $RateLimitMaxHits, $RateLimitShareFile, $RateLimitLockFile, $RateLimitCacheSize,
-    $RateLimitPageSize, $RateLimitIPv6Prefix, $RedirectURL, $SponsorIcon, $SponsorURL, $Timeout);
+our($AllowPrivateURLs, $ContactInfo, $Debug, $DefaultFont, $DocumentDirectory,
+    $DocumentRoot, $ExampleImage, $ExpireCache, $ExpireStampFile,
+    $ExpireThreshold, $HashDigestSalt, $IconSize, $LoadAverageThreshold,
+    $MaxCommentLength, $MaxFetchImages, $MaxFilesize, $MaxImageArea,
+    $MaxImageExtent, $MaxRequests, $MaxWorkFiles, $MinExpireAge,
+    $RateLimitWindow, $RateLimitMaxHits, $RateLimitShareFile,
+    $RateLimitLockFile, $RateLimitCacheSize, $RateLimitPageSize,
+    $RateLimitIPv6Prefix, $RedirectURL, $RequestTimeout, $SponsorIcon,
+    $SponsorURL, $Timeout);
+
+#
+# Tools a request may select.  ToolType is also part of the session state
+# filename, so anything not listed here is discarded.
+#
+my %ToolTypes=map { $_=>1 } qw(Annotate Colormap Comment Compare Composite
+  Decorate Download Draw Effects Enhance FX Identify Resize Transform Upload
+  View);
+
+#
+# File upload fields; their values are client-side filenames.
+#
+my %UploadFields=map { $_=>1 } qw(File CompareFile CompositeFile);
+
+#
+# Formats the upload form may prefix to an uploaded image or a Meta string.
+#
+my @UploadTypes=
+(
+  'Implicit',
+  'caption',
+  'cmyk',
+  'fax',
+  'gradient',
+  'granite',
+  'gray',
+  'hald',
+  'label',
+  'mono',
+  'netscape',
+  'pango',
+  'pattern',
+  'plasma',
+  'rgb',
+  'rgba',
+  'text',
+  'uyvy',
+  'xc',
+  'yuv'
+);
+
+#
+# Upload formats that generate an image from the Meta string alone.  The raw
+# formats (rgb, gray, ...) are not listed: without an uploaded file they would
+# read an arbitrary server-side path.
+#
+my %MetaTypes=map { $_=>1 } qw(caption gradient granite hald label netscape
+  pango pattern plasma text xc);
+
+#
+# Coders a visitor may never write: they execute scripts, reach the network
+# or the display, write outside the work area, or emit HTML into a directory
+# the web server publishes.
+#
+my %UnsafeFormats=map { $_=>1 } qw(clipboard ephemeral fd file ftp htm html
+  http https inline mpr mpri msl print scan scanx screenshot shtml show tmp
+  url vid win x);
 
 #
 # Change these variables to reflect your environment.
 #
 #$ENV{'ftp_proxy'}='http://webproxy.imagemagick.org/';
 #$ENV{'http_proxy'}='http://webproxy.imagemagick.org/';
-$ENV{DISPLAY}="$ENV{REMOTE_HOST}:0" if $ENV{REMOTE_HOST};
 $ENV{LD_LIBRARY_PATH}='/usr/local/lib:/usr/lib64:/usr/lib';
 $ENV{MAGICK_FONT_PATH}=$DocumentRoot . $DocumentDirectory . "/fonts";
 $ENV{PATH}='/bin:/usr/bin:/usr/openwin/bin:/usr/local/bin';
 $ENV{TMPDIR}=$DocumentRoot . $DocumentDirectory . "/tmp";
+
+###############################################################################
+#  Shared helpers: request parameters, validation, tokens, and remote fetch.  #
+###############################################################################
+
+#
+# Return a request parameter in scalar context.  CGI::param() in list context
+# returns every value of a repeated parameter, which lets a visitor inject
+# extra named arguments into any method call it is interpolated into.
+#
+sub Param
+{
+  my($name) = @_;
+
+  return(scalar $q->param($name));
+}
+
+#
+# Escape text for inclusion in HTML content or an attribute value.
+#
+sub EscapeHTML
+{
+  my($text) = @_;
+
+  $text=defined($text) ? "$text" : '';
+  $text=~s/&/&amp;/g;
+  $text=~s/</&lt;/g;
+  $text=~s/>/&gt;/g;
+  $text=~s/"/&quot;/g;
+  $text=~s/'/&#39;/g;
+  return($text);
+}
+
+#
+# The option, font, and format lists never change while a worker is alive, so
+# query ImageMagick once per worker rather than once per form.
+#
+my(%OptionCache, @FontCache, @FormatCache, $GuidedFilter);
+
+sub OptionList
+{
+  my($option) = @_;
+
+  $OptionCache{$option}=[Image::Magick->QueryOption($option)]
+    unless $OptionCache{$option};
+  return(@{$OptionCache{$option}});
+}
+
+sub FontList
+{
+  @FontCache=Image::Magick->new->QueryFont() unless @FontCache;
+  return(@FontCache);
+}
+
+sub FormatList
+{
+  @FormatCache=Image::Magick->new->QueryFormat() unless @FormatCache;
+  return(@FormatCache);
+}
+
+#
+# Drawing primitives a visitor may select.  The image primitive is excluded
+# because it reads an arbitrary file or URL.
+#
+sub DrawPrimitives
+{
+  return(grep { !/^(?:image|undefined)\z/i } OptionList('primitive'));
+}
+
+#
+# True if this ImageMagick release provides the guided filter.
+#
+sub HasGuidedFilter
+{
+  $GuidedFilter=(Image::Magick->new->can('GuidedFilter') ? 1 : 0)
+    unless defined($GuidedFilter);
+  return($GuidedFilter);
+}
+
+#
+# Return an unguessable 128 hex digit token.  Work directories and sessions
+# are named by these tokens and knowing the name is the only access control,
+# so they are drawn from the kernel CSPRNG rather than rand().
+#
+sub RandomToken
+{
+  my($digest, $entropy);
+
+  $entropy='';
+  if (open(my $fh,'<:raw','/dev/urandom'))
+    {
+      sysread($fh,$entropy,32);
+      close($fh);
+    }
+  if (length($entropy) != 32)
+    {
+      #
+      # No kernel CSPRNG (non-Unix host): fall back to weaker entropy.
+      #
+      $entropy=join(':',$q->remote_addr(),rand(),rand(),rand(),rand());
+    }
+  $digest=Digest::SHA3->new(512);
+  $digest->add($HashDigestSalt,$entropy,time(),$$);
+  return($digest->hexdigest);
+}
+
+#
+# Reduce a client or remote filename to a safe basename: no directories, no
+# dots (so the server never sees a double extension such as x.php.png), and
+# none of the characters ImageMagick treats specially in a filename.
+#
+sub SafeBasename
+{
+  my($name) = @_;
+
+  $name='' unless defined($name);
+  $name=~s/[^A-Za-z0-9_-]+/_/g;
+  $name=~s/^[_-]+//;
+  $name=substr($name,0,64);
+  $name='image' unless length($name);
+  $name.='_image' if $name =~ /^(?:MagickStudio|Animate)\z/i;  # reserved
+  return($name);
+}
+
+#
+# ImageMagick reads text that begins with '@' from the named file.
+#
+sub SafeText
+{
+  my($text) = @_;
+
+  Error('Your text contains a prohibited value','text may not begin with @')
+    if defined($text) && ($text =~ /^\s*\@/);
+  return($text);
+}
+
+#
+# True if the path names a work directory created by CreateWorkDirectory().
+#
+sub IsWorkPath
+{
+  my($path) = @_;
+
+  my($workarea);
+
+  $workarea=$DocumentRoot . $DocumentDirectory . '/workarea';
+  return(0) unless defined($path);
+  return($path =~ m{^\Q$workarea\E/[0-9a-f]{128}\z} ? 1 : 0);
+}
+
+#
+# Return the validated work directory of this request, optionally making it
+# the current directory.
+#
+sub WorkPath
+{
+  my($enter) = @_;
+
+  my($path);
+
+  $path=Param('Path');
+  Error('Your image has expired',Param('Name')) unless IsWorkPath($path);
+  if ($enter)
+    {
+      chdir($path) || Error('Your image has expired',Param('Name'));
+    }
+  return($path);
+}
+
+#
+# Return the session state filename, or undef if the session identifier or
+# tool type is not well formed.
+#
+sub SessionFile
+{
+  my($session, $tooltype) = @_;
+
+  return(undef) unless defined($session) && ($session =~ /^[0-9a-f]{128}\z/);
+  return(undef) unless defined($tooltype) && ($tooltype =~ /^[A-Za-z]+\z/);
+  return($DocumentRoot . $DocumentDirectory .
+    "/session_info/$session.$tooltype");
+}
+
+#
+# Validate the parameters every tool relies on before anything uses them in
+# a filename, a URL, or a page.
+#
+sub ValidateRequest
+{
+  my($name, $value);
+
+  $value=Param('SessionID');
+  $q->delete('SessionID') if defined($value) &&
+    ($value !~ /^[0-9a-f]{128}\z/);
+  $value=Param('ToolType');
+  $q->delete('ToolType') if defined($value) && !$ToolTypes{$value};
+  $value=Param('Magick');
+  $q->delete('Magick') if defined($value) &&
+    ($value !~ /^[A-Za-z0-9][A-Za-z0-9+-]{0,31}\z/);
+  $value=Param('Name');
+  $q->param(-name=>'Name',-value=>SafeBasename($value)) if defined($value);
+  $value=Param('Path');
+  if (defined($value) && !IsWorkPath($value))
+    {
+      $q->delete('Path');
+      Error('Your image has expired',Param('Name'));
+    }
+  for $name ($q->param)
+  {
+    next if $UploadFields{$name};
+    for $value ($q->multi_param($name))
+    {
+      Error('Your request contains prohibited characters',$name)
+        if $value =~ /\0/;
+      next if $name eq 'Comment';  # checked where it is used
+      next if ($name eq 'Color') && ($value eq '@clipboard');
+      #
+      # ImageMagick reads text, kernels, and fill patterns that begin with
+      # '@' from the named file.
+      #
+      Error('Your request contains a prohibited value',
+        "$name may not begin with \@") if $value =~ /^\s*\@/;
+    }
+  }
+}
+
+#
+# Ensure the requested image area is within bounds.
+#
+sub CheckImageArea
+{
+  my($geometry) = @_;
+
+  return unless defined($geometry) && ($geometry =~ /(\d+)\D*(\d*)/);
+  Error('Image area exceeds maximum allowable',Param('Name'))
+    if $1 && ((($2 || $1)*$1) > (1024*$MaxImageArea));
+}
+
+#
+# Ensure the image extent (width*height summed over all frames) is within
+# bounds before the pixels are read.
+#
+sub CheckImageExtent
+{
+  my($image, $filename) = @_;
+
+  my($extent, @extents, $i);
+
+  @extents=$image->Ping($filename);
+  $extent=0;
+  for ($i=0; $i < $#extents; $i+=4) { $extent+=$extents[$i]*$extents[$i+1]; }
+  Error('Image extent exceeds maximum allowable',Param('Name'))
+    if $extent > (1024*$MaxImageExtent);
+}
+
+#
+# Validate the coordinates of a drawing primitive.  They are appended to an
+# MVG program, so anything that could start another MVG statement (notably
+# the image primitive, which reads arbitrary files and URLs) is refused.
+#
+sub CheckDrawPoints
+{
+  my($primitive, $points) = @_;
+
+  Error('Unsupported drawing primitive',$primitive) unless
+    grep { lc($_) eq lc($primitive) } DrawPrimitives();
+  Error('Your coordinates contain prohibited characters')
+    if $points =~ /[\x00-\x08\x0b-\x1f\\]/;
+  if (lc($primitive) eq 'text')
+    {
+      Error('Invalid text coordinates',"expected x,y 'text'") unless
+        $points =~ /^\s*[-+]?[\d.]+\s*[\s,]\s*[-+]?[\d.]+\s+(?:'([^']*)'|"([^"]*)"|([^\s'"]+))\s*\z/;
+      SafeText(defined($1) ? $1 : defined($2) ? $2 : $3);
+    }
+  else
+    {
+      Error('Your coordinates contain prohibited characters')
+        if $points =~ /[\@`{}()#]/;
+      for my $word ($points =~ /([A-Za-z]{2,})/g)
+      {
+        next if $word =~ /^[MmZzLlHhVvCcSsQqTtAa]+\z/;  # path commands
+        next if $word =~ /^(?:point|replace|floodfill|filltoborder|reset)\z/i;
+        Error('Your coordinates contain a prohibited keyword',$word);
+      }
+    }
+  return($points);
+}
+
+#
+# Validate an output format and return it in lower case.
+#
+sub CheckWriteFormat
+{
+  my($format) = @_;
+
+  $format=lc($format);
+  Error('Unsupported image format',$format) unless
+    ($format =~ /^[a-z0-9][a-z0-9+-]*\z/) && !$UnsafeFormats{$format} &&
+    (grep { lc($_) eq $format } FormatList(),'jpg');
+  return($format);
+}
+
+#
+# True if the packed address is publicly routable.  Loopback, private,
+# link-local (cloud metadata), carrier-grade NAT, multicast, and reserved
+# ranges are not.
+#
+sub IsPublicAddress
+{
+  my($family, $address) = @_;
+
+  my(@o);
+
+  if ($family == AF_INET)
+    {
+      @o=unpack('C4',$address);
+      return(0) if scalar(@o) != 4;
+      return(0) if ($o[0] == 0) || ($o[0] == 10) || ($o[0] == 127);
+      return(0) if $o[0] >= 224;
+      return(0) if ($o[0] == 100) && (($o[1] & 0xc0) == 64);
+      return(0) if ($o[0] == 169) && ($o[1] == 254);
+      return(0) if ($o[0] == 172) && (($o[1] & 0xf0) == 16);
+      return(0) if ($o[0] == 192) && ($o[1] == 168);
+      return(0) if ($o[0] == 192) && ($o[1] == 0) && ($o[2] == 0);
+      return(0) if ($o[0] == 198) && (($o[1] & 0xfe) == 18);
+      return(1);
+    }
+  @o=unpack('C16',$address);
+  return(0) if scalar(@o) != 16;
+  if (!grep { $_ != 0 } @o[0..9])
+    {
+      #
+      # IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible, :: and ::1.
+      #
+      return(IsPublicAddress(AF_INET,substr($address,12)))
+        if (($o[10] == 0xff) && ($o[11] == 0xff)) ||
+           (($o[10] == 0) && ($o[11] == 0));
+    }
+  return(IsPublicAddress(AF_INET,substr($address,12)))  # NAT64 64:ff9b::/96
+    if ($o[0] == 0) && ($o[1] == 0x64) && ($o[2] == 0xff) && ($o[3] == 0x9b);
+  return(0) if ($o[0] & 0xfe) == 0xfc;  # unique local fc00::/7
+  return(0) if ($o[0] == 0xfe) && (($o[1] & 0xc0) == 0x80);  # link-local
+  return(0) if $o[0] == 0xff;  # multicast
+  return(1);
+}
+
+#
+# Return undef if every address of the host is publicly routable, otherwise
+# the reason it is refused.
+#
+sub CheckHost
+{
+  my($host) = @_;
+
+  my($address, $error, $family, @results);
+
+  return('missing host name') unless defined($host) && length($host);
+  return(undef) if $AllowPrivateURLs;
+  ($error,@results)=getaddrinfo($host,'',{socktype=>SOCK_STREAM});
+  return('unable to resolve host name') if $error || !@results;
+  for my $result (@results)
+  {
+    $family=$result->{family};
+    if ($family == AF_INET)
+      { (undef,$address)=unpack_sockaddr_in($result->{addr}); }
+    elsif ($family == AF_INET6)
+      { (undef,$address)=unpack_sockaddr_in6($result->{addr}); }
+    else
+      { return('unsupported address family'); }
+    return('host is not publicly reachable')
+      unless IsPublicAddress($family,$address);
+  }
+  return(undef);
+}
+
+#
+# Return undef if the URL may be retrieved on behalf of a visitor, otherwise
+# the reason it is refused.
+#
+sub CheckURL
+{
+  my($url) = @_;
+
+  my($port, $scheme, $uri);
+
+  $uri=URI->new("$url");
+  $scheme=lc($uri->scheme);
+  return('only http and https URLs are supported')
+    unless ($scheme eq 'http') || ($scheme eq 'https');
+  return('URLs with embedded credentials are not supported')
+    if defined($uri->userinfo);
+  $port=$uri->port;
+  return('port is not permitted')
+    unless ($port == 80) || ($port == 443) || ($port >= 1024);
+  return(CheckHost($uri->host));
+}
+
+#
+# Return the user agent used for every retrieval made on behalf of a visitor.
+# Each request, including each redirect hop, is revalidated, and the response
+# size is capped.
+#
+my($FetchAgent);
+
+sub FetchAgent
+{
+  return($FetchAgent) if $FetchAgent;
+  $FetchAgent=LWP::UserAgent->new(agent=>'MagickStudio/1.0 ',
+    timeout=>$Timeout,max_size=>1024*$MaxFilesize,max_redirect=>3,
+    protocols_allowed=>['http','https']);
+  $FetchAgent->env_proxy if $ENV{'http_proxy'};
+  $FetchAgent->add_handler(request_send=>sub
+  {
+    my($request) = @_;
+
+    my $reason=CheckURL($request->uri);
+    return(HTTP::Response->new(403,"Forbidden ($reason)"))
+      if defined($reason);
+    return;
+  });
+  return($FetchAgent);
+}
+
+#
+# Retrieve a remote URL to a local file.
+#
+sub FetchURL
+{
+  my($url, $filename) = @_;
+
+  my($reason, $response);
+
+  $reason=CheckURL($url);
+  Error('Unable to retrieve URL',$reason) if defined($reason);
+  $response=FetchAgent()->get($url,':content_file'=>$filename);
+  if (!$response->is_success)
+    {
+      unlink($filename);
+      Error('Unable to retrieve URL',$response->status_line);
+    }
+  if ($response->header('Client-Aborted') || $response->header('X-Died'))
+    {
+      unlink($filename);
+      Error('Image size exceeds maximum allowable',$url);
+    }
+  return($response);
+}
+
+#
+# Read the second image of a compare or composite operation from a remote
+# URL, an uploaded file, or the clipboard.
+#
+sub ReadOperandImage
+{
+  my($field, $operation) = @_;
+
+  my($filename, $handle, $operand, $status);
+
+  $operand=Image::Magick->new;
+  $handle=$q->upload($field . 'File');
+  if (Param($field . 'URL'))
+    {
+      $filename=Param($field . 'URL');
+      FetchURL($filename,'MagickStudio.dat');
+    }
+  elsif (defined($handle))
+    {
+      $filename=Param($field . 'File');
+      copy($handle,'MagickStudio.dat') ||
+        Error("Unable to $operation image",$filename);
+    }
+  elsif (Param('Clipboard') eq 'on')
+    {
+      $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
+        Param('SessionID') . '.mpc';
+      $status=$operand->Read($filename);
+      Error("Unable to $operation image",'the clipboard is empty')
+        if $#$operand < 0;
+      return($operand);
+    }
+  else
+    {
+      Error("Unable to $operation image",
+        'select a file, a URL, or the clipboard image');
+    }
+  Error('Unable to read image file',$filename)
+    unless (-f 'MagickStudio.dat') && (-s 'MagickStudio.dat');
+  Error('Image size exceeds maximum allowable',$filename)
+    unless (-s 'MagickStudio.dat') < (1024*$MaxFilesize);
+  CheckImageExtent($operand,'MagickStudio.dat');
+  $status=$operand->Read('MagickStudio.dat');
+  unlink('MagickStudio.dat');
+  Error('Unable to read your image',$filename) if $#$operand < 0;
+  return($operand);
+}
+
+#
+# Expire stale work files.  Each worker looks at most once a minute, and a
+# shared stamp file ensures only one worker per minute actually sweeps.
+#
+sub ExpireWorkFiles
+{
+  my($now, $path, $stamp);
+
+  $now=time();
+  return if ($now-$LastExpireSweep) < 60;
+  $LastExpireSweep=$now;
+  if ($ExpireStampFile && open($stamp,'+>>',$ExpireStampFile))
+    {
+      my($last);
+
+      if (!flock($stamp,LOCK_EX | LOCK_NB))
+        {
+          close($stamp);  # another worker is sweeping right now
+          return;
+        }
+      seek($stamp,0,SEEK_SET);
+      $last=<$stamp>;
+      if (defined($last) && ($last =~ /^(\d+)/) && (($now-$1) < 60))
+        {
+          close($stamp);
+          return;
+        }
+      truncate($stamp,0);
+      print $stamp "$now\n";
+    }
+  $path=$DocumentRoot . $DocumentDirectory;
+  ExpireFiles("$path/workarea",$ExpireThreshold);
+  ExpireFiles("$path/clipboard",$ExpireThreshold);
+  ExpireFiles("$path/tmp",$ExpireThreshold);
+  ExpireFiles("$path/session_info",7*$ExpireThreshold);
+  ExpireFiles("$path/comments",14*$ExpireThreshold);
+  close($stamp) if $stamp;
+}
 
 #
 # Annotate image.
 #
 sub Annotate
 {
-  use Image::Magick;
-
-  no strict 'refs';
-
   my($antialias, $density, $direction, $fill, $font, $geometry, $gravity,
     $image, $kerning, $interline_spacing, $interword_spacing, $path,
     $pointsize, $rotate, $scale, $skew_x, $skew_y, $status, $stroke,
@@ -109,60 +709,59 @@ sub Annotate
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Annotate image.
   #
   $antialias='false';
-  $antialias='true' if $q->param('Antialias') eq 'on';
+  $antialias='true' if Param('Antialias') eq 'on';
   $density='90';
-  $density=$q->param('Density') if $q->param('Density');
-  $direction=$q->param('Direction');
+  $density=Param('Density') if Param('Density');
+  $direction=Param('Direction');
   $fill='none';
-  $fill=$q->param('Fill') if $q->param('Fill');
-  getstore(Untaint(scalar $q->param('FontURL')),'MagickStudio.ttf')
-    unless $q->param('FontURL') eq 'http://';
+  $fill=Param('Fill') if Param('Fill');
+  FetchURL(Param('FontURL'),'MagickStudio.ttf')
+    if Param('FontURL') =~ m{^https?://[^/]}i;
   $font="\@MagickStudio.ttf" if -e 'MagickStudio.ttf';
-  $font=($image->QueryFont($q->param('Font')))[10] unless -e 'MagickStudio.ttf';
+  $font=($image->QueryFont(Param('Font')))[10] unless -e 'MagickStudio.ttf';
   $geometry='+0+0';
-  $geometry=$q->param('Geometry') if $q->param('Geometry');
-  $gravity=$q->param('Gravity');
-  $pointsize=int($q->param('Pointsize'));
+  $geometry=Param('Geometry') if Param('Geometry');
+  $gravity=Param('Gravity');
+  $pointsize=int(Param('Pointsize'));
   $kerning=0.0;
-  $kerning=$q->param('Kerning') if $q->param('Kerning');
+  $kerning=Param('Kerning') if Param('Kerning');
   $interline_spacing=0.0;
-  $interline_spacing=$q->param('InterlineSpacing') if
-    $q->param('InterlineSpacing');
+  $interline_spacing=Param('InterlineSpacing') if
+    Param('InterlineSpacing');
   $interword_spacing=0.0;
-  $interword_spacing=$q->param('InterwordSpacing') if
-    $q->param('InterwordSpacing');
+  $interword_spacing=Param('InterwordSpacing') if
+    Param('InterwordSpacing');
   $rotate=0.0;
-  $rotate=$q->param('Rotate') if $q->param('Rotate');
+  $rotate=Param('Rotate') if Param('Rotate');
   $scale='0.0, 0.0';
-  $scale=$q->param('Scale') if $q->param('Scale');
+  $scale=Param('Scale') if Param('Scale');
   $stroke='none';
-  $stroke=$q->param('Stroke') if $q->param('Stroke');
+  $stroke=Param('Stroke') if Param('Stroke');
   $skew_x=0.0;
-  $skew_x=$q->param('SkewX') if $q->param('SkewX');
+  $skew_x=Param('SkewX') if Param('SkewX');
   $skew_y=0.0;
-  $skew_y=$q->param('SkewY') if $q->param('SkewY');
+  $skew_y=Param('SkewY') if Param('SkewY');
   $strokewidth=1;
-  $strokewidth=$q->param('StrokeWidth') if $q->param('StrokeWidth');
-  $text=$q->param('Text');
+  $strokewidth=Param('StrokeWidth') if Param('StrokeWidth');
+  $text=Param('Text');
   $translate='0.0, 0.0';
-  $translate=$q->param('Translate') if $q->param('Translate');
+  $translate=Param('Translate') if Param('Translate');
   $undercolor='none';
-  $undercolor=$q->param('Undercolor') if $q->param('Undercolor');
-  if ($q->param('Polaroid') eq 'on')
+  $undercolor=Param('Undercolor') if Param('Undercolor');
+  if (Param('Polaroid') eq 'on')
     {
       $status=$image->Polaroid(caption=>$text,font=>$font,fill=>$fill,
         stroke=>$stroke,strokewidth=>$strokewidth,pointsize=>$pointsize,
         angle=>$rotate,gravity=>$gravity,
-        background=>$q->param('BackgroundColor'));
+        background=>Param('BackgroundColor'));
     }
   else
     {
@@ -175,14 +774,14 @@ sub Annotate
         scale=>$scale,rotate=>$rotate,skewX=>$skew_x,skewY=>$skew_y,
         antialias=>$antialias,direction=>$direction);
     }
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -191,7 +790,7 @@ sub Annotate
 #
 sub AnnotateForm
 {
-  my(@fonts, $image);
+  my(@fonts);
 
   #
   # Display annotate form.
@@ -229,7 +828,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   
-  my @types=Image::Magick->QueryOption('gravity');
+  my @types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@types],-default=>'SouthEast'), "\n";
@@ -311,9 +910,8 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  $image=new Image::Magick;
-  @fonts=$image->QueryFont();
-  my @directions=Image::Magick->QueryOption('direction');
+  @fonts=FontList();
+  my @directions=OptionList('direction');
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
@@ -400,7 +998,7 @@ sub CheckStudioHours
 
   $hour=(localtime)[2];
   return unless ($hour >= 18) && ($hour < 23);
-  $url=$q->self_url . "&Action=" . $action;
+  $url=$q->self_url . "&Action=" . uri_escape("$action");
   Header("Please Stand By...",-refresh=>"600; URL=$url");
   print <<XXX;
 <div class="alert alert-warning shadow-sm border-0 p-4" role="alert">
@@ -422,9 +1020,9 @@ sub CheckStudioStatus
   $load_average=GetLoadAverage();
   return unless $load_average > 2*$LoadAverageThreshold;
   $refresh_rate=int($load_average);
-  $url=$q->self_url . "&Action=" . $action;
+  $url=$q->self_url . "&Action=" . uri_escape("$action");
   Header("Please Stand By...",-refresh=>"$refresh_rate; URL=$url",
-    -status=>'502 Service Temporarily Overloaded');
+    -status=>'503 Service Unavailable');
   print <<XXX;
 <div class="alert alert-danger shadow-sm border-0 p-4 mb-4" role="alert">
   <h4 class="alert-heading fw-bold mb-2">Server Busy</h4>
@@ -481,11 +1079,11 @@ sub ChooseTool
     'Comment'=>\&Comment
   );
 
-  $tooltype=$q->param('ToolType');
+  $tooltype=Param('ToolType');
   View() unless defined($tooltype);
   Error('Unable to mogrify image','path is not defined')
-    unless $q->param('Path');
-  SaveQueryState(scalar $q->param('SessionID'),$tooltype);
+    unless Param('Path');
+  SaveQueryState(Param('SessionID'),$tooltype);
   $function=$Tools{$tooltype};
   &$function() if defined($function);
   Error('Request failed due to malformed query');
@@ -496,35 +1094,32 @@ sub ChooseTool
 #
 sub Colormap
 {
-  use Image::Magick;
-
   my($colors, $colorspace, $dither, $global_colormap, $image, $levels,
     %options, $parameter, $path, $status, $transparent_color);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Quantize image.
   #
-  grep($options{$_}++,$q->param('Options'));
-  $colors=$q->param('Parameter');
+  grep($options{$_}++,$q->multi_param('Options'));
+  $colors=Param('Parameter');
   $dither='no';
   $dither='Riemersma' if $options{'dither'};
   $global_colormap='false';
   $global_colormap='true' if $options{'global colormap'};
   $colorspace='sRGB';
   $colorspace='Gray' if $options{'gray'};
-  $colorspace=$q->param('Colorspace') if $q->param('Colorspace');
-  $parameter=$q->param('Parameter');
+  $colorspace=Param('Colorspace') if Param('Colorspace');
+  $parameter=Param('Parameter');
   $transparent_color='none';
-  $transparent_color=$q->param('TransparentColor') if
-    $q->param('TransparentColor');
+  $transparent_color=Param('TransparentColor') if
+    Param('TransparentColor');
   if ($options{'black & white'})
     {
       $colors='2';
@@ -539,10 +1134,10 @@ sub Colormap
       # Map to the clipboard image.
       #
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $colorcube=Image::Magick->new;
       $status=$colorcube->Read($filename);
-      Error($status,$q->Param('Name')) if $#$colorcube < 0;
+      Error($status,Param('Name')) if $#$colorcube < 0;
       $image->Remap(image=>$colorcube);
     }
   if ($options{'netscape color cube'})
@@ -554,7 +1149,7 @@ sub Colormap
       #
       $colorcube=Image::Magick->new;
       $status=$colorcube->Read('netscape:');
-      Error($status,$q->Param('Name')) if $#$colorcube < 0;
+      Error($status,Param('Name')) if $#$colorcube < 0;
       $image->Remap(image=>$colorcube);
     }
   for ($levels=1; (($levels+1)*($levels+1)*($levels+1)) < $colors; $levels++)
@@ -567,14 +1162,14 @@ sub Colormap
   $status=$image->Kmeans($parameter) if $options{'kmeans'};
   $status=$image->Quantize(colors=>$colors,dither=>$dither,
     colorspace=>$colorspace,'transparent-color'=>$transparent_color);
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -654,7 +1249,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   
-  my @types=Image::Magick->QueryOption('colorspace');
+  my @types=OptionList('colorspace');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Colorspace',-values=>[@types],-default=>'sRGB'), "\n";
@@ -673,31 +1268,25 @@ XXX
 #
 sub Comment
 {
-  use Digest::SHA3;
+  my($comment, $filename);
 
-  no strict 'subs';
-
-  my($digest, $filename, $path, $remote_host);
-
-  local(*DATA);
-
+  $comment=Param('Comment');
+  Error('Unable to save your comments','your comment is empty')
+    unless defined($comment) && ($comment =~ /\S/);
+  Error('Unable to save your comments','your comment is too long')
+    if length($comment) > $MaxCommentLength;
   umask(002);
-  $path=$DocumentRoot . $DocumentDirectory . "/comments";
-  $digest=Digest::SHA3->new(512);
-  $digest->add($HashDigestSalt,$q->remote_addr(),time(),{},rand(),$$);
-  $filename=$path . '/' . $digest->hexdigest . '.txt';
-  open(DATA,">$filename") || Error('Unable to save your comments',$filename);
-  $remote_host='localhost';
-  $remote_host=$q->remote_host() if $q->remote_host();
-  print DATA "Host: ", GetHostname($remote_host), "\n";
-  print DATA "Address: ", $q->remote_addr(), "\n" if $q->remote_addr();
-  print DATA "Ident: ", $q->remote_ident(), "\n" if $q->remote_ident();
-  print DATA "User: ", $q->remote_user(), "\n" if $q->remote_user();
-  print DATA "Name: ", $q->user_name(), "\n" if  $q->user_name();
-  print DATA "Agent: ", $q->user_agent(), "\n" if $q->user_agent();
-  print DATA "Time: ", scalar(localtime), "\n";
-  print DATA "Comment:\n\n", $q->param('Comment'), "\n";
-  close(DATA);
+  $filename=$DocumentRoot . $DocumentDirectory . '/comments/' .
+    RandomToken() . '.txt';
+  open(my $fh,'>',$filename) || Error('Unable to save your comments');
+  print $fh "Address: ", $q->remote_addr(), "\n" if $q->remote_addr();
+  print $fh "Ident: ", $q->remote_ident(), "\n" if $q->remote_ident();
+  print $fh "User: ", $q->remote_user(), "\n" if $q->remote_user();
+  print $fh "Name: ", $q->user_name(), "\n" if $q->user_name();
+  print $fh "Agent: ", $q->user_agent(), "\n" if $q->user_agent();
+  print $fh "Time: ", scalar(localtime), "\n";
+  print $fh "Comment:\n\n", $comment, "\n";
+  close($fh);
   #
   # Show comments.
   #
@@ -707,7 +1296,7 @@ sub Comment
   <div class="card-body p-4">
     <h5 class="fw-bold mb-3">Comment Received</h5>
     <div class="p-3 bg-body-tertiary rounded mb-3 border">
-      <pre class="mb-0 overflow-auto" style="max-height: 50vh;"><code>@{[ $q->escapeHTML($q->param('Comment')) ]}</code></pre>
+      <pre class="mb-0 overflow-auto" style="max-height: 50vh;"><code>@{[ EscapeHTML($comment) ]}</code></pre>
     </div>
     <div class="alert alert-info border-0 mb-0">An administrator will review your comment soon. Thank you!</div>
   </div>
@@ -766,75 +1355,40 @@ XXX
 #
 sub Compare
 {
-  no strict 'refs';
-
-  use Image::Magick;
-  use File::Copy;
-
-  my($channel, $compare, $extent, @extents, $filename, $fuzz, $i, $image,
-    $metric, $path, $status);
+  my($channel, $compare, $difference_image, $fuzz, $image, $metric, $path,
+    $status);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Read compare image.
   #
-  if ($q->param('CompareURL')) {
-    $filename=Untaint(scalar $q->param('CompareURL'));
-    getstore($filename,'MagickStudio.dat');
-  } else {
-    $filename=Untaint(scalar $q->param('CompareFile')) if $q->param('CompareFile');
-    $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-      $q->param('SessionID') if $q->param('Clipboard') eq 'on';
-    copy($q->upload('CompareFile'),'MagickStudio.dat') ||
-      copy(\*$filename,'MagickStudio.dat') ||
-        (getstore($filename,'MagickStudio.dat') eq '200') ||
-          Error('Unable to compare image',$filename);
-  }
-  Error('Unable to read image file',$filename)
-    unless (-f 'MagickStudio.dat') && (-s 'MagickStudio.dat');
-  Error('Image size exceeds maximum allowable',$filename)
-    unless (-s 'MagickStudio.dat') < (1024*$MaxFilesize);
-  $compare=Image::Magick->new;
-  @extents=$compare->Ping("MagickStudio.dat");
-  $extent=0;
-  for ($i=0; $i < $#extents; $i+=4) { $extent+=$extents[$i]*$extents[$i+1]; }
-  Error('Image extent exceeds maximum allowable',$filename)
-    if $extent && ($extent > (1024*$MaxImageExtent));
-  $status=$compare->Read('MagickStudio.dat');
-  Error("unable to read your image",$filename) if $#$compare < 0;
-  unlink('MagickStudio.dat');
-  Error('Image width or height differ',$filename)
-   if $image->Get('width') ne $compare->Get('width');
-  Error('Image width or height differ',$filename)
-   if $image->Get('height') ne $compare->Get('height');
+  $compare=ReadOperandImage('Compare','compare');
+  Error('Image width or height differ',Param('Name'))
+    if ($image->Get('width') != $compare->Get('width')) ||
+       ($image->Get('height') != $compare->Get('height'));
   #
   # Compare image.
   #
-  $channel=$q->param('ChannelType');
-  $metric=$q->param('MetricType');
-  $fuzz="0.0";
-  $fuzz=>$q->param('Fuzz') if $q->param('Fuzz');
-  my $difference_image=$image->Compare(image=>$compare,metric=>$metric,
+  $channel=Param('ChannelType');
+  $metric=Param('MetricType');
+  $fuzz='0.0';
+  $fuzz=Param('Fuzz') if Param('Fuzz');
+  $difference_image=$image->Compare(image=>$compare,metric=>$metric,
     channel=>$channel,fuzz=>$fuzz);
-  if (ref($difference_image))
-    {
-      undef $image;
-      $image=$difference_image;
-    }
+  $image=$difference_image if ref($difference_image);
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$filename) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -858,7 +1412,7 @@ sub CompareForm
 </div>
 XXX
   ;
-  $action=$q->script_name() . "?CacheID=" . $q->param('CacheID') .
+  $action=$q->script_name() . "?CacheID=" . Param('CacheID') .
     ";Action=compare";
   print $q->start_multipart_form(-action=>$action,-method=>'POST');
   print $q->hidden(-name=>'SessionID'), "\n";
@@ -897,7 +1451,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @types=Image::Magick->QueryOption('metric');
+  my @types=OptionList('metric');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'MetricType',-values=>[@types],-default=>'NCC'), "\n";
@@ -905,7 +1459,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @channels=Image::Magick->QueryOption('channel');
+  my @channels=OptionList('channel');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'ChannelType',-values=>[@channels],-default=>'Default'), "\n";
@@ -928,50 +1482,20 @@ XXX
 #
 sub Composite
 {
-  no strict 'refs';
-
-  use Image::Magick;
-  use File::Copy;
-
-  my($color, $compose, $composite, $extent, @extents, $filename, $gravity,
-     $geometry, $i, $image, $path, $opacity, $rotate, $slice, $status, $tile);
+  my($color, $compose, $composite, $gravity, $geometry, $i, $image, $path,
+     $rotate, $slice, $status, $tile);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Read composite image.
   #
-  if ($q->param('CompositeURL')) {
-    $filename=Untaint(scalar $q->param('CompositeURL'));
-    getstore($filename,'MagickStudio.dat');
-  } else {
-    $filename=Untaint(scalar $q->param('CompositeFile')) if $q->param('CompositeFile');
-    $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-      $q->param('SessionID') if $q->param('Clipboard') eq 'on';
-    copy($q->upload('CompositeFile'),'MagickStudio.dat') ||
-      copy(\*$filename,'MagickStudio.dat') ||
-        (getstore($filename,'MagickStudio.dat') eq '200') ||
-          Error('Unable to composite image',$filename);
-  }
-  Error('Unable to read image file',$filename)
-    unless (-f 'MagickStudio.dat') && (-s 'MagickStudio.dat');
-  Error('Image size exceeds maximum allowable',$filename)
-    unless (-s 'MagickStudio.dat') < (1024*$MaxFilesize);
-  $composite=Image::Magick->new;
-  @extents=$composite->Ping("MagickStudio.dat");
-  $extent=0;
-  for ($i=0; $i < $#extents; $i+=4) { $extent+=$extents[$i]*$extents[$i+1]; }
-  Error('Image extent exceeds maximum allowable',$filename)
-    if $extent && ($extent > (1024*$MaxImageExtent));
-  $status=$composite->Read('MagickStudio.dat');
-  Error("unable to read your image",$filename) if $#$composite < 0;
-  unlink('MagickStudio.dat');
+  $composite=ReadOperandImage('Composite','composite');
   #
   # Composite image.
   #
@@ -991,25 +1515,25 @@ sub Composite
       }
     }
   $color='none';
-  $color=$q->param('BackgroundColor') if $q->param('BackgroundColor');
-  $compose=$q->param('ComposeType');
+  $color=Param('BackgroundColor') if Param('BackgroundColor');
+  $compose=Param('ComposeType');
   $geometry='+0+0';
-  $geometry=$q->param('Geometry') if $q->param('Geometry');
+  $geometry=Param('Geometry') if Param('Geometry');
   $gravity='Undefined';
-  $gravity=$q->param('Gravity') if $q->param('Gravity');
+  $gravity=Param('Gravity') if Param('Gravity');
   $rotate=0.0;
-  $rotate=$q->param('Rotate') if $q->param('Rotate');
+  $rotate=Param('Rotate') if Param('Rotate');
   $tile=0;
-  $tile=$q->param('Tile') eq 'on' if $q->param('Tile');
+  $tile=Param('Tile') eq 'on' if Param('Tile');
   for ($i=0; $image->[$i]; $i++)
   {
     $slice=$composite->[$i % ($#$composite+1)];
     $status=$slice->Resize(width=>$image->[$i]->Get('width'),
-      height=>$image->[$i]->Get('height')) if $q->param('Resize') eq 'on';
+      height=>$image->[$i]->Get('height')) if Param('Resize') eq 'on';
     $status=$image->[$i]->Composite(compose=>$compose,image=>$slice,
       gravity=>$gravity,geometry=>$geometry,rotate=>$rotate,color=>$color,
       tile=>$tile);
-    Error($status,$q->Param('Name')) if "$status";
+    Error($status,Param('Name')) if "$status";
   }
   #
   # Write image.
@@ -1017,7 +1541,7 @@ sub Composite
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -1041,7 +1565,7 @@ sub CompositeForm
 </div>
 XXX
   ;
-  $action=$q->script_name() . "?CacheID=" . $q->param('CacheID') .
+  $action=$q->script_name() . "?CacheID=" . Param('CacheID') .
     ";Action=composite";
   print $q->start_multipart_form(-action=>$action,-method=>'POST');
   print $q->hidden(-name=>'SessionID'), "\n";
@@ -1070,7 +1594,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @types=Image::Magick->QueryOption('gravity');
+  my @types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@types],-default=>'Center'), "\n";
@@ -1097,7 +1621,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @compose_types=Image::Magick->QueryOption('compose');
+  my @compose_types=OptionList('compose');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'ComposeType',-values=>[@compose_types],-default=>'SrcOver'), "\n";
@@ -1146,23 +1670,17 @@ XXX
 #
 sub CreateWorkDirectory
 {
-  use Digest::SHA3;
-
   my($check) = @_;
 
-  my($digest, $path);
+  my($path);
 
 #  CheckStudioHours();
   CheckStudioStatus() if $check;
-  $path=$DocumentRoot . $DocumentDirectory . '/workarea';
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
   umask(002);
-  $digest=Digest::SHA3->new(512);
-  $digest->add($HashDigestSalt,$q->remote_addr(),time(),{},rand(),$$);
-  $path.='/' . $digest->hexdigest;
+  $path=$DocumentRoot . $DocumentDirectory . '/workarea/' . RandomToken();
+  mkdir($path,0775) || Error('Unable to create a work directory');
+  chdir($path) || Error('Your image has expired',Param('Name'));
   $ENV{TMPDIR}=$path;
-  mkdir($path,0775);
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
   $q->param(-name=>'Path',-value=>$path);
 }
 
@@ -1171,43 +1689,40 @@ sub CreateWorkDirectory
 #
 sub Decorate
 {
-  use Image::Magick;
-
   my($color, $compose, $geometry, $image, $path, $status);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Decorate image.
   #
-  $compose=$q->param('ComposeType');
+  $compose=Param('ComposeType');
   $image->Set(compose=>$compose);
   $geometry='+0+0';
-  $geometry=$q->param('Geometry') if $q->param('Geometry');
+  $geometry=Param('Geometry') if Param('Geometry');
   $color='none';
-  $color=$q->param('Color') if $q->param('Color');
+  $color=Param('Color') if Param('Color');
   $status=$image->Border(geometry=>$geometry,bordercolor=>$color,
-    compose=>$compose) if $q->param('Option') eq 'border *';
+    compose=>$compose) if Param('Option') eq 'border *';
   $status=$image->Frame(geometry=>$geometry,fill=>$color,compose=>$compose)
-    if $q->param('Option') eq 'frame *';
+    if Param('Option') eq 'frame *';
   $status=$image->Raise(geometry=>$geometry,raise=>'true')
-    if $q->param('Option') eq 'raise *';
+    if Param('Option') eq 'raise *';
   $status=$image->Raise(geometry=>$geometry,raise=>'False')
-    if $q->param('Option') eq 'sunken *';
-  Error($status,$q->Param('Name')) if "$status";
+    if Param('Option') eq 'sunken *';
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -1280,7 +1795,7 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Decorate Properties</div>\n";
   print "<div class=\"card-body p-4\">\n";
-  my @types=Image::Magick->QueryOption('compose');
+  my @types=OptionList('compose');
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'ComposeType',-values=>[@types],-default=>'SrcOver'), "\n";
   print "<label for=\"ComposeType\">Compose</label>\n";
@@ -1296,69 +1811,66 @@ XXX
 #
 sub Download
 {
-  use Image::Magick;
-
   my($basename, $coalesce, $format, $height, $hostname, $i, $image, $montage,
      $path, $prefix, $size, $status, $url, $username, $value, $width, $x, $y);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Write image.
   #
   CreateWorkDirectory(undef);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Convert the image to the selected format.
   #
-  $image->Set(page=>'0x0+0+0') if $q->param('Repage') eq 'on';
-  $image->Strip() if $q->param('Strip') eq 'on';
-  $value=$q->param('Type');
+  $image->Set(page=>'0x0+0+0') if Param('Repage') eq 'on';
+  $image->Strip() if Param('Strip') eq 'on';
+  $value=Param('Type');
   $image->Set(type=>$value) if $value ne 'Implicit';
-  $value=$q->param('Channel');
+  $value=Param('Channel');
   $image->Separate($value) unless $value eq 'All';
   $image->Set(font=>$DefaultFont);
-  $value=$q->param('Compress');
+  $value=Param('Compress');
   $image->Set(compression=>$value) if $value ne 'Default';
-  $value=$q->param('Page'); $value=~s/ //g;
+  $value=Param('Page'); $value=~s/ //g;
   $image->Set(page=>$value) if length($value) > 0;
-  $value=$q->param('Delay');
+  $value=Param('Delay');
   $image->Set(delay=>$value) if length($value) > 0;
-  $value=$q->param('Depth');
+  $value=Param('Depth');
   $image->Set(depth=>$value) if length($value) > 0;
-  $value=$q->param('Dispose');
+  $value=Param('Dispose');
   $image->Set(dispose=>$value) unless $value eq 'Undefined';
-  $value=$q->param('Loop');
+  $value=Param('Loop');
   $image->Set(loop=>$value) if length($value) > 0;
-  $value=$q->param('Quality');
+  $value=Param('Quality');
   $image->Set(quality=>$value) if length($value) > 0;
-  $value=$q->param('Interlace');
+  $value=Param('Interlace');
   $image->Set(interlace=>$value);
-  $value=$q->param('Preview');
+  $value=Param('Preview');
   $image->Set(preview=>$value);
   $image->Set(pointsize=>10);
   $image->Set(adjoin=>1);
-  $image->Set(adjoin=>0) if $q->param('Option') eq 'single file';
+  $image->Set(adjoin=>0) if Param('Option') eq 'single file';
   $image->Set(colorspace=>'CMYK') if
-    $q->param('CMYK') && ($q->param('CMYK') eq 'on');
-  $value=$q->param('Alpha');
+    Param('CMYK') && (Param('CMYK') eq 'on');
+  $value=Param('Alpha');
   $image->Set(alpha=>$value) unless $value eq 'Undefined';
-  $value=$q->param('Comment');
+  $value=SafeText(Param('Comment'));
   $image->Comment($value) if length($value) > 0;
-  if ($q->param('Option') eq 'append')
+  if (Param('Option') eq 'append')
     {
       my($append_image);
 
       $value='True';
-      $value='False' if $q->param('Stack') eq 'on';
+      $value='False' if Param('Stack') eq 'on';
       $append_image=$image->Append(stack=>$value);
       if (ref($append_image))
         {
@@ -1369,7 +1881,7 @@ sub Download
           $image=$append_image;
         }
     }
-  if ($q->param('Option') eq 'coalesce')
+  if (Param('Option') eq 'coalesce')
     {
       my($coalesce_image);
 
@@ -1383,13 +1895,13 @@ sub Download
           $image=$coalesce_image;
         }
     }
-  if ($q->param('Option') eq 'smush')
+  if (Param('Option') eq 'smush')
     {
       my($offset,$smush_image);
 
-      $offset=$q->param('offset');
+      $offset=Param('Offset');
       $value='True';
-      $value='False' if $q->param('Stack') eq 'on';
+      $value='False' if Param('Stack') eq 'on';
       $smush_image=$image->Smush(stack=>$value,offset=>$offset);
       if (ref($smush_image))
         {
@@ -1401,15 +1913,15 @@ sub Download
         }
     }
   $prefix='';
-  $prefix=$q->param('Option') . ':' if
-    ($q->param('Option') eq 'histogram') || ($q->param('Option') eq 'preview');
-  $basename=$q->param('Name');
+  $prefix=Param('Option') . ':' if
+    (Param('Option') eq 'histogram') || (Param('Option') eq 'preview');
+  $basename=Param('Name');
   $format='png';
-  if (length($q->param('Passphrase')) > 0)
+  if (length(Param('Passphrase')) > 0)
     {
       my($passphrase);
 
-      $passphrase=$q->param('Passphrase');
+      $passphrase=Param('Passphrase');
       $image->Encipher($passphrase);
     }
   $coalesce=$image->Coalesce();
@@ -1417,17 +1929,18 @@ sub Download
     {
       $format='gif';
       $coalesce->Set(loop=>0,delay=>800) if $coalesce->Get('iterations') == 1;
-      $image=$coalesce if $q->param('Coalesce') eq 'on';
+      $image=$coalesce if Param('Coalesce') eq 'on';
     }
   $status=$coalesce->Write("$basename.$format");
-  Error($status,$q->Param('Name')) if "$status";
-  $format=$q->param('Magick');
-  $format=$q->param('Format') if $q->param('Format');
+  Error($status,Param('Name')) if "$status";
+  $format=Param('Magick');
+  $format=Param('Format') if Param('Format');
   $format='jpg' if $format =~ /jpeg/;
+  $format=CheckWriteFormat($format);
   $image->Set(magick=>$format);
   for ($i=0; $i < scalar(@$image); $i++)
   { $image->[$i]->Set(scene=>$i); }
-  if ($q->param('Option') eq 'clipboard')
+  if (Param('Option') eq 'clipboard')
     {
       my($clipboard, $filename);
 
@@ -1435,25 +1948,25 @@ sub Download
       # Paste file to clipboard.
       #
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID');
+        Param('SessionID');
       $status=$image->Write(filename=>"$filename.mpc");
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
       $clipboard=$image->Clone();
       $clipboard->Resize($IconSize);
       $status=$clipboard->Write("$filename.gif");
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
   if ($#$image > 0)
     {
       $status=$image->Write(filename=>"$prefix$basename.$format",adjoin=>1);
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
       $status=$image->Write(filename=>'Animate.gif',adjoin=>1);
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
-  if (($q->param('Option') ne 'single file') || ($#$image == 0))
+  if ((Param('Option') ne 'single file') || ($#$image == 0))
     {
       $status=$image->Write("$prefix$basename.$format");
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
   else
     {
@@ -1461,16 +1974,16 @@ sub Download
 
       $filename="$prefix$basename" . '%d.' . "$format";
       $status=$image->Write(filename=>$filename);
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
-  if (($q->param('Option') eq 'histogram') ||
-      ($q->param('Option') eq 'preview'))
+  if ((Param('Option') eq 'histogram') ||
+      (Param('Option') eq 'preview'))
     {
       undef @$image;
       $status=$image->Read("$basename.$format");
-      Error($status,$q->Param('Name')) if $#$image < 0;
+      Error($status,Param('Name')) if $#$image < 0;
       $status=$image->Write("$basename.$format");
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
   #
   # Label image.
@@ -1485,14 +1998,14 @@ sub Download
   $montage=$image->Montage(background=>'#efefef',borderwidth=>0,
     geometry=>'120x120+2+2>',gravity=>'Center',font=>$DefaultFont,
     fill=>'black',transparent=>'#efefef');
-  Error($montage,$q->Param('Name')) if !ref($montage);
+  Error($montage,Param('Name')) if !ref($montage);
   $montage->Set(page=>'0x0+0+0');
   $status=$montage->Write('MagickStudio.gif');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Display images to the user.
   #
-  $url=substr($q->param('Path'),length($DocumentRoot));
+  $url=substr(Param('Path'),length($DocumentRoot));
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4 text-center">
@@ -1542,14 +2055,14 @@ XXX
     </map>
 XXX
   ;
-  if ($q->param('Option') eq 'clipboard') {
+  if (Param('Option') eq 'clipboard') {
     print '<p class="text-muted small fst-italic mt-2 mb-0">* This image was saved to the ImageMagick Studio clipboard.</p>';
   }
   print "</div></div>\n";
   #
   # Image upload form.
   #
-  RestoreQueryState($q->param('SessionID'),$q->param('Path'),'FileTransfer');
+  RestoreQueryState(Param('SessionID'),Param('Path'),'FileTransfer');
   print $q->start_form(-method=>'POST');
   print $q->hidden(-name=>'CacheID'), "\n";
   print $q->hidden(-name=>'SessionID'), "\n";
@@ -1638,11 +2151,10 @@ sub DownloadForm
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Display Download form.
   #
@@ -1667,8 +2179,8 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
-  $format=$q->param('Magick');
-  @formats=$image->QueryFormat();
+  $format=Param('Magick');
+  @formats=grep { !$UnsafeFormats{lc($_)} } FormatList();
   print "<div class=\"form-floating mb-3\">\n";
   print $q->scrolling_list(-class=>'form-select',-name=>'Format',-values=>[@formats],-size=>5,-default=>$format), "\n";
   print "<label for=\"Format\"><a href=\"$DocumentDirectory/Format.html\" target=\"help\" class=\"text-decoration-none\">Format</a></label>\n";
@@ -1692,10 +2204,10 @@ XXX
   print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Download Properties</div>\n";
   print "<div class=\"card-body p-4\">\n";
   
-  my @type_opts=Image::Magick->QueryOption('type');
-  my @compress_opts=Image::Magick->QueryOption('compress');
-  my @channels=Image::Magick->QueryOption('channel');
-  my @alpha_opts=Image::Magick->QueryOption('Alpha');
+  my @type_opts=OptionList('type');
+  my @compress_opts=OptionList('compress');
+  my @channels=OptionList('channel');
+  my @alpha_opts=OptionList('Alpha');
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-3\">\n";
@@ -1727,9 +2239,9 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @dispose_opts=Image::Magick->QueryOption('dispose');
-  my @interlace_opts=Image::Magick->QueryOption('interlace');
-  my @preview_opts=Image::Magick->QueryOption('preview');
+  my @dispose_opts=OptionList('dispose');
+  my @interlace_opts=OptionList('interlace');
+  my @preview_opts=OptionList('preview');
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
@@ -1842,47 +2354,45 @@ XXX
 #
 sub Draw
 {
-  use Image::Magick;
-
   my($antialias, $fill, $image, $path, $points, $primitive, $rotate, $scale,
     $skew_x, $skew_y, $status, $stroke, $strokewidth, $translate, $x, $y);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Draw image.
   #
   $antialias='false';
-  $antialias='true' if $q->param('Antialias') eq 'on';
+  $antialias='true' if Param('Antialias') eq 'on';
   $fill='none';
-  $fill=$q->param('Fill') if $q->param('Fill');
+  $fill=Param('Fill') if Param('Fill');
   $points='+10+10 +60+60';
-  $points=$q->param('Coordinates') if $q->param('Coordinates');
-  $primitive=$q->param('Primitive');
+  $points=Param('Coordinates') if Param('Coordinates');
+  $primitive=Param('Primitive');
+  $points=CheckDrawPoints($primitive,$points);
   $rotate=0.0;
-  $rotate=$q->param('Rotate') if $q->param('Rotate');
+  $rotate=Param('Rotate') if Param('Rotate');
   $scale='0.0, 0.0';
-  $scale=$q->param('Scale') if $q->param('Scale');
+  $scale=Param('Scale') if Param('Scale');
   $skew_x=0.0;
-  $skew_x=$q->param('SkewX') if $q->param('SkewX');
+  $skew_x=Param('SkewX') if Param('SkewX');
   $skew_y=0.0;
-  $skew_y=$q->param('SkewY') if $q->param('SkewY');
+  $skew_y=Param('SkewY') if Param('SkewY');
   $stroke='none';
-  $stroke=$q->param('Stroke') if $q->param('Stroke');
+  $stroke=Param('Stroke') if Param('Stroke');
   $strokewidth=1;
-  $strokewidth=$q->param('StrokeWidth') if $q->param('StrokeWidth');
+  $strokewidth=Param('StrokeWidth') if Param('StrokeWidth');
   $translate='0.0, 0.0';
-  $translate=$q->param('Translate') if $q->param('Translate');
+  $translate=Param('Translate') if Param('Translate');
   $x=0;
   $y=0;
-  ($x,$y)=split(/[ ,]+/,$q->param('Translate')) if $q->param('Translate');
-  if (!$q->param('Tile') || ($q->param('Tile') ne 'on'))
+  ($x,$y)=split(/[ ,]+/,Param('Translate')) if Param('Translate');
+  if (!Param('Tile') || (Param('Tile') ne 'on'))
     {
       $status=$image->Draw(primitive=>$primitive,fill=>$fill,stroke=>$stroke,
         strokewidth=>$strokewidth,points=>$points,x=>$x,y=>$y,
@@ -1894,23 +2404,23 @@ sub Draw
       my($filename, $tile);
 
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $tile=Image::Magick->new;
       $status=$tile->Read($filename);
-      Error($status,$q->Param('Name')) if $#$tile < 0;
+      Error($status,Param('Name')) if $#$tile < 0;
       $status=$image->Draw(primitive=>$primitive,fill=>$fill,stroke=>$stroke,
         strokewidth=>$strokewidth,tile=>$tile,points=>$points,x=>$x,y=>$y,
         translate=>$translate,scale=>$scale,rotate=>$rotate,skewX=>$skew_x,
         skewY=>$skew_y,antialias=>$antialias);
     }
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -1942,7 +2452,7 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
-  my @types=Image::Magick->QueryOption('primitive');
+  my @types=DrawPrimitives();
   print "<div class=\"form-floating mb-3\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Primitive',-values=>[@types],-default=>'Line'), "\n";
   print "<label for=\"Primitive\">Primitive</label>\n";
@@ -2046,201 +2556,187 @@ XXX
 #
 sub Effects
 {
-  use Image::Magick;
-
   my($channel, $filename, $image, $parameter, $path, $status);
 
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Effects image.
   #
-  $parameter=$q->param('Parameter');
-  $channel=$q->param('Channel');
-  $image->Set('virtual-pixel'=>scalar $q->param('VirtualPixelMethod')) if
-    $q->param('VirtualPixelMethod');
-  $image->Set(label=>$q->param('Label')) if $q->param('Label');
+  $parameter=Param('Parameter');
+  $channel=Param('Channel');
+  $image->Set('virtual-pixel'=>Param('VirtualPixelMethod')) if
+    Param('VirtualPixelMethod');
+  $image->Set(label=>Param('Label')) if Param('Label');
   $status=$image->AdaptiveBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'adaptive blur *';
+    Param('Option') eq 'adaptive blur *';
   $status=$image->AdaptiveSharpen(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'adaptive sharpen *';
+    Param('Option') eq 'adaptive sharpen *';
   $status=$image->BilateralBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'bilateral blur *';
-  $status=$image->BlackThreshold(geomery=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'black threshold *';
+    Param('Option') eq 'bilateral blur *';
+  $status=$image->BlackThreshold(threshold=>"$parameter",channel=>$channel) if
+    Param('Option') eq 'black threshold *';
   $status=$image->Blur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'blur *';
-  $status=$image->Charcoal("$parameter") if $q->param('Option') eq
+    Param('Option') eq 'blur *';
+  $status=$image->Charcoal("$parameter") if Param('Option') eq
      'charcoal drawing *';
-  if ($q->param('Option') eq 'clut')
+  if (Param('Option') eq 'clut')
     {
       my($channel, $source);
 
-      $channel=$q->param('Channel');
+      $channel=Param('Channel');
       $source=Image::Magick->new;
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $status=$source->Read($filename);
-      Error($status,$q->Param('Name')) if $#$source < 0;
+      Error($status,Param('Name')) if $#$source < 0;
       if ($channel eq 'All')
-        { $image->Clut(image=>$source); }
+        { $status=$image->Clut(image=>$source); }
       else
-        { $image->Clut(image=>$source,channel=>$channel); }
-      Error($image,$q->Param('Name')) if !ref($image);
+        { $status=$image->Clut(image=>$source,channel=>$channel); }
     }
-  $status=$image->ConnectedComponents("$parameter") if $q->param('Option') eq
+  $status=$image->ConnectedComponents("$parameter") if Param('Option') eq
     'connected components *';
-  if ($q->param('Option') eq 'convolve *')
+  if (Param('Option') eq 'convolve *')
     {
       my(@coefficients);
 
       @coefficients=split(/[ ,]+/,$parameter);
       $status=$image->Convolve(\@coefficients);
     }
-  $status=$image->Despeckle() if $q->param('Option') eq 'despeckle';
-  if ($q->param('Option') eq 'distort *')
+  $status=$image->Despeckle() if Param('Option') eq 'despeckle';
+  if (Param('Option') eq 'distort *')
     {
       my(@points, $method);
 
       @points=split(/[ ,]+/,$parameter);
-      $method=$q->param('DistortType');
+      $method=Param('DistortType');
       $status=$image->Distort(method=>$method,points=>\@points);
     }
-  if ($q->param('Option') eq 'evaluate *')
+  if (Param('Option') eq 'evaluate *')
     {
       my(@values, $operator);
 
       @values=split(/[ ,]+/,$parameter);
-      $operator=$q->param('EvaluateType');
+      $operator=Param('EvaluateType');
       $status=$image->Evaluate(operator=>$operator,value=>\@values);
     }
-  if ($q->param('Option') eq 'function *')
+  if (Param('Option') eq 'function *')
     {
       my(@parameters, $function);
 
       @parameters=split(/[ ,]+/,$parameter);
-      $function=$q->param('FunctionType');
+      $function=Param('FunctionType');
       $status=$image->Function(function=>$function,parameters=>\@parameters);
     }
-  $status=$image->CannyEdge("$parameter") if $q->param('Option') eq
+  $status=$image->CannyEdge("$parameter") if Param('Option') eq
     'canny edge *';
-  $status=$image->Edge("$parameter") if $q->param('Option') eq 'edge detect *';
-  $status=$image->Emboss(geometry=>$parameter) if $q->param('Option') eq
+  $status=$image->Edge("$parameter") if Param('Option') eq 'edge detect *';
+  $status=$image->Emboss(geometry=>$parameter) if Param('Option') eq
     'emboss *';
   $status=$image->ForwardFourierTransform("$parameter") if
-    $q->param('Option') eq 'forward Fourier transform';
-  if ($q->param('Option') eq 'Channel F(x) *')
+    Param('Option') eq 'forward Fourier transform';
+  if ((Param('Option') eq 'channel F(x) *') || (Param('Option') eq 'F(x) *'))
     {
-      my($channel);
+      my(%arguments, $fx, $method);
 
-      $channel=$q->param('Channel');
-      if ($q->param('Clipboard') ne 'on')
-        {
-          my $fx;
-
-          if ($channel eq 'All')
-            { $image = $image->ChannelFx(expression=>$parameter); }
-          else
-            { $image = $image->ChannelFx(channel=>$channel,
-              expression=>$parameter); }
-          Error($image,$q->Param('Name')) if !ref($image);
-        }
-      else
+      $method=Param('Option') eq 'F(x) *' ? 'Fx' : 'ChannelFx';
+      if (Param('Clipboard') eq 'on')
         {
           my($source);
 
           #
-          # Read clipboard image.
+          # The clipboard image follows the image in the sequence, where
+          # the expression can refer to it (as v in F(x)).
           #
           $source=Image::Magick->new;
           $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc';
+            Param('SessionID') . '.mpc';
           $status=$source->Read($filename);
-          Error($status,$q->Param('Name')) if $#$source < 0;
-          if ($channel eq 'All')
-            {
-              $status=$image->ChannelFx(image=>$source,expression=>$parameter);
-            }
-          else
-            {
-              $status=$image->ChannelFx(image=>$source,channel=>$channel,
-                expression=>$parameter);
-            }
-          Error($image,$q->Param('Name')) if !ref($image);
+          Error($status,Param('Name')) if $#$source < 0;
+          push(@$image,@$source);
         }
-    }
-  if ($q->param('Option') eq 'F(x) *')
-    {
-      my($channel);
-
-      $channel=$q->param('Channel');
-      if ($q->param('Clipboard') ne 'on')
-        {
-          my $fx;
-
-          if ($channel eq 'All')
-            { $image = $image->Fx(expression=>$parameter); }
-          else
-            { $image = $image->Fx(channel=>$channel,expression=>$parameter); }
-          Error($image,$q->Param('Name')) if !ref($image);
-        }
-      else
-        {
-          my($source);
-
-          #
-          # Read clipboard image.
-          #
-          $source=Image::Magick->new;
-          $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc';
-          $status=$source->Read($filename);
-          Error($status,$q->Param('Name')) if $#$source < 0;
-          if ($channel eq 'All')
-            { $status=$image->Fx(image=>$source,expression=>$parameter); }
-          else
-            {
-              $status=$image->Fx(image=>$source,channel=>$channel,
-                expression=>$parameter);
-            }
-          Error($image,$q->Param('Name')) if !ref($image);
-        }
+      %arguments=(expression=>$parameter);
+      $arguments{channel}=$channel if length($channel) && ($channel ne 'All');
+      $fx=$image->$method(%arguments);
+      Error($fx,Param('Name')) if !ref($fx);
+      $image=$fx;
     }
   $status=$image->GaussianBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'gaussian blur *';
-  if ($q->param('Option') eq 'hald-clut')
+    Param('Option') eq 'gaussian blur *';
+  if (Param('Option') eq 'hald-clut')
     {
       my($channel, $source);
 
-      $channel=$q->param('Channel');
+      $channel=Param('Channel');
       $source=Image::Magick->new;
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $status=$source->Read($filename);
-      Error($status,$q->Param('Name')) if $#$source < 0;
+      Error($status,Param('Name')) if $#$source < 0;
       if ($channel eq 'All')
         { $status=$image->HaldClut(image=>$source); }
       else
         { $status=$image->HaldClut(image=>$source,channel=>$channel); }
-      Error($image,$q->Param('Name')) if !ref($image);
     }
-  $status=$image->HoughLine("$parameter") if $q->param('Option') eq
+  if (Param('Option') eq 'guided filter *')
+    {
+      my(%arguments, $mode);
+
+      #
+      # Edge-preserving smoothing with the guided filter of He, Sun, and
+      # Tang.  The parameter is radius[xepsilon[xsubsampling]].  The image
+      # guides itself unless the clipboard image is selected as the guide.
+      #
+      Error('The guided filter requires a newer release of ImageMagick',
+        Param('Name')) unless HasGuidedFilter();
+      Error('Invalid guided filter parameter',
+        'expected radius[xepsilon[xsubsampling]], e.g. 8x0.01') unless
+        $parameter =~ /^\s*\d+(?:\.\d+)?(?:x\d*\.?\d+(?:e[-+]?\d+)?){0,2}\s*\z/i;
+      %arguments=(geometry=>$parameter);
+      $arguments{channel}=$channel if length($channel);
+      $mode=lc(Param('GuidedFilterMode'));
+      $arguments{mode}=$mode if $mode =~ /^(?:channel|gray|color)\z/;
+      if (Param('Clipboard') eq 'on')
+        {
+          my($guide);
+
+          #
+          # Read the guide from the clipboard and fit it to the image.
+          #
+          $guide=Image::Magick->new;
+          $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
+            Param('SessionID') . '.mpc';
+          $status=$guide->Read($filename);
+          Error('Unable to apply the guided filter, no clipboard image',
+            Param('Name')) if $#$guide < 0;
+          if (($guide->Get('width') != $image->Get('width')) ||
+              ($guide->Get('height') != $image->Get('height')))
+            {
+              $status=$guide->Resize(geometry=>$image->Get('width') . 'x' .
+                $image->Get('height') . '!');
+              Error($status,Param('Name')) if "$status";
+            }
+          $arguments{guide}=$guide;
+        }
+      $status=$image->GuidedFilter(%arguments);
+    }
+  $status=$image->HoughLine("$parameter") if Param('Option') eq
     'hough line *';
-  $status=$image->Implode("$parameter") if $q->param('Option') eq 'implode *';
-  $status=$image->Integral() if $q->param('Option') eq 'integral';
+  $status=$image->Implode("$parameter") if Param('Option') eq 'implode *';
+  $status=$image->Integral() if Param('Option') eq 'integral';
   $status=$image->InverseFourierTransform("$parameter") if
-    $q->param('Option') eq 'inverse Fourier transform';
+    Param('Option') eq 'inverse Fourier transform';
   $status=$image->Kuwahara(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'kuwahara *';
-  $status=$image->MeanShift("$parameter") if $q->param('Option') eq
+    Param('Option') eq 'kuwahara *';
+  $status=$image->MeanShift("$parameter") if Param('Option') eq
     'mean shift *';
-  $status=$image->Mode("$parameter") if $q->param('Option') eq 'mode *';
-  if ($q->param('Option') eq 'morph *')
+  $status=$image->Mode("$parameter") if Param('Option') eq 'mode *';
+  if (Param('Option') eq 'morph *')
     {
       my($morph_image);
 
@@ -2250,9 +2746,9 @@ sub Effects
           # Read clipboard image.
           #
           $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc';
+            Param('SessionID') . '.mpc';
           $status=$image->Read($filename);
-          Error($status,$q->Param('Name')) if $#$image < 0;
+          Error($status,Param('Name')) if $#$image < 0;
         }
       $morph_image=$image->Morph(frames=>$parameter);
       if (ref($morph_image))
@@ -2264,15 +2760,15 @@ sub Effects
           $image=$morph_image;
         }
     }
-  if ($q->param('Option') eq 'morphology *')
+  if (Param('Option') eq 'morphology *')
     {
       my($method);
 
-      $method=$q->param('MorphologyMethod');
+      $method=Param('MorphologyMethod');
       $status=$image->Morphology(kernel=>$parameter,method=>$method,
         channel=>$channel);
     }
-  if ($q->param('Option') eq 'mosaic')
+  if (Param('Option') eq 'mosaic')
     {
       my($mosaic_image);
 
@@ -2282,9 +2778,9 @@ sub Effects
           # Read clipboard image.
           #
           $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc';
+            Param('SessionID') . '.mpc';
           $status=$image->Read($filename);
-          Error($status,$q->Param('Name')) if $#$image < 0;
+          Error($status,Param('Name')) if $#$image < 0;
         }
       $mosaic_image=$image->Mosaic();
       if (ref($mosaic_image))
@@ -2297,33 +2793,33 @@ sub Effects
         }
     }
   $status=$image->MotionBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'motion blur *';
+    Param('Option') eq 'motion blur *';
   $status=$image->MedianFilter("$parameter") if
-    $q->param('Option') eq 'median filter *';
-  $status=$image->OilPaint("$parameter") if $q->param('Option') eq
+    Param('Option') eq 'median filter *';
+  $status=$image->OilPaint("$parameter") if Param('Option') eq
     'oil paint *';
-  if ($q->param('Option') eq 'color-matrix *')
+  if (Param('Option') eq 'color-matrix *')
     {
       my(@coefficients);
 
       @coefficients=split(/[ ,]+/,$parameter);
       $status=$image->ColorMatrix(\@coefficients);
     }
-  $status=$image->RangeThreshold(geomery=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'range threshold *';
-  $status=$image->ReduceNoise("$parameter") if $q->param('Option') eq
+  $status=$image->RangeThreshold(geometry=>"$parameter",channel=>$channel) if
+    Param('Option') eq 'range threshold *';
+  $status=$image->ReduceNoise("$parameter") if Param('Option') eq
     'reduce noise *';
   $status=$image->RotationalBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'rotational blur *';
+    Param('Option') eq 'rotational blur *';
   $status=$image->SelectiveBlur(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq '-class=>"checkbox",selective blur *';
-  $status=$image->SepiaTone("$parameter") if $q->param('Option') eq
+    Param('Option') eq 'selective blur *';
+  $status=$image->SepiaTone("$parameter") if Param('Option') eq
     'sepia tone *';
   $status=$image->Shade(geometry=>$parameter,gray=>'false')
-    if $q->param('Option') eq 'shade *';
+    if Param('Option') eq 'shade *';
   $status=$image->Shade(geometry=>$parameter,gray=>'true')
-    if $q->param('Option') eq 'gray shade *';
-  if ($q->param('Option') eq 'shadow *')
+    if Param('Option') eq 'gray shade *';
+  if (Param('Option') eq 'shadow *')
     {
       my($mosaic_image, $shadow_image);
 
@@ -2331,7 +2827,7 @@ sub Effects
       # Simulate an image shadow
       #
       $shadow_image=$image->Clone();
-      $shadow_image->Set(background=>$q->param('BackgroundColor'));
+      $shadow_image->Set(background=>Param('BackgroundColor'));
       $shadow_image->Shadow("$parameter");
       $shadow_image->Set(background=>'none');
       push(@$shadow_image,@$image);
@@ -2346,11 +2842,11 @@ sub Effects
         }
     }
   $status=$image->Sharpen(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'sharpen *';
-  $status=$image->Sketch("$parameter") if $q->param('Option') eq 'sketch *';
-  $status=$image->Solarize("$parameter") if $q->param('Option') eq 'solarize *';
-  $status=$image->Spread("$parameter") if $q->param('Option') eq 'spread *';
-  if ($q->param('Option') eq 'stegano *')
+    Param('Option') eq 'sharpen *';
+  $status=$image->Sketch("$parameter") if Param('Option') eq 'sketch *';
+  $status=$image->Solarize("$parameter") if Param('Option') eq 'solarize *';
+  $status=$image->Spread("$parameter") if Param('Option') eq 'spread *';
+  if (Param('Option') eq 'stegano *')
     {
       my($clipboard);
 
@@ -2358,14 +2854,14 @@ sub Effects
       # Read clipboard image.
       #
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $clipboard=Image::Magick->new(size=>"256x256+$parameter");
       $status=$clipboard->Read($filename);
-      Error("unable to stegano image, no clipboard image",$q->Param('Name'))
+      Error("unable to stegano image, no clipboard image",Param('Name'))
         if $#$clipboard < 0;
       $status=$image->Stegano(image=>$clipboard);
     }
-  if ($q->param('Option') eq 'stereo')
+  if (Param('Option') eq 'stereo')
     {
       my($stereo);
 
@@ -2373,32 +2869,32 @@ sub Effects
       $stereo->Roll('+4+4');
       $status=$image->Stereo(image=>$stereo);
     }
-  $status=$image->Swirl("$parameter") if $q->param('Option') eq 'swirl *';
+  $status=$image->Swirl("$parameter") if Param('Option') eq 'swirl *';
   $status=$image->AdaptiveThreshold("$parameter") if
-    $q->param('Option') eq 'adaptive threshold *';
-  $status=$image->AutoThreshold() if $q->param('Option') eq 'auto-threshold';
+    Param('Option') eq 'adaptive threshold *';
+  $status=$image->AutoThreshold() if Param('Option') eq 'auto-threshold';
   $status=$image->Threshold(threshold=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'threshold *';
-  $status=$image->Tint(fill=>$q->param('FillColor'),opacity=>$parameter) if
-    $q->param('Option') eq 'tint';
+    Param('Option') eq 'threshold *';
+  $status=$image->Tint(fill=>Param('FillColor'),blend=>$parameter) if
+    Param('Option') eq 'tint';
   $status=$image->UnsharpMask(geometry=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'unsharp mask *';
+    Param('Option') eq 'unsharp mask *';
   $status=$image->Vignette(geometry=>"$parameter",background=>
-    $q->param('BackgroundColor')) if $q->param('Option') eq 'vignette *';
-  $status=$image->Wave("$parameter") if $q->param('Option') eq 'wave *';
+    Param('BackgroundColor')) if Param('Option') eq 'vignette *';
+  $status=$image->Wave("$parameter") if Param('Option') eq 'wave *';
   $status=$image->WaveletDenoise("$parameter") if
-    $q->param('Option') eq 'wavelet denoise *';
+    Param('Option') eq 'wavelet denoise *';
   $status=$image->WhiteThreshold(threshold=>"$parameter",channel=>$channel) if
-    $q->param('Option') eq 'white threshold *';
-  $status=$image->Set(page=>'0x0+0+0') if $q->param('Repage') eq 'on';
-  Error($status,$q->Param('Name')) if "$status";
+    Param('Option') eq 'white threshold *';
+  $status=$image->Set(page=>'0x0+0+0') if Param('Repage') eq 'on';
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -2422,6 +2918,7 @@ sub EffectsForm
     'emboss *',
     'gaussian blur *',
     'gray shade *',
+    'guided filter *',
     'hough line *',
     'kuwahara *',
     'mean shift *',
@@ -2440,6 +2937,11 @@ sub EffectsForm
     'white threshold *'
   ];
 
+  #
+  # The guided filter is offered only if this ImageMagick release has it.
+  #
+  @{$OptionTypes[0]}=grep { $_ ne 'guided filter *' } @{$OptionTypes[0]}
+    unless HasGuidedFilter();
   #
   # Display Effects form.
   #
@@ -2467,12 +2969,14 @@ XXX
   print "<div class=\"form-floating mb-3\">\n";
   print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-value=>'0.0x1.0',-placeholder=>'Parameter'), "\n";
   print "<label for=\"Parameter\">Parameter</label>\n";
+  print "<div class=\"form-text\">Guided filter: <code>radius</code>x<code>epsilon</code>[x<code>subsampling</code>], e.g. <code>8x0.01</code>. Larger epsilon smooths more.</div>\n"
+    if HasGuidedFilter();
   print "</div>\n";
 
   print "<div class=\"mb-4\">\n";
   print "<label class=\"fw-bold mb-2\">Choose Effect</label>\n";
   print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'sharpen',-class=>'form-check-input'), "\n";
+  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'sharpen *',-class=>'form-check-input'), "\n";
   print "</div>\n";
   print "</div>\n";
 
@@ -2488,7 +2992,7 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3\">\n";
   
-  my @methods=Image::Magick->QueryOption('virtual-pixel');
+  my @methods=OptionList('virtual-pixel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
@@ -2496,13 +3000,27 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @channels=Image::Magick->QueryOption('channel');
+  my @channels=OptionList('channel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
+  if (HasGuidedFilter())
+    {
+      print "<div class=\"col-md-6\">\n";
+      print "<div class=\"form-floating\">\n";
+      print $q->popup_menu(-class=>'form-select',-name=>'GuidedFilterMode',-values=>['auto','channel','gray','color'],-default=>'auto'), "\n";
+      print "<label for=\"GuidedFilterMode\">Guided Filter Mode</label>\n";
+      print "</div>\n";
+      print "</div>\n";
+      print "<div class=\"col-md-6 d-flex align-items-center\">\n";
+      print "<div class=\"form-check\">\n";
+      print $q->checkbox(-class=>'form-check-input',-name=>'Clipboard',-label=>' Use clipboard image as the guide for guided filter.'), "\n";
+      print "</div>\n";
+      print "</div>\n";
+    }
 
   print "</div>\n";
   print "</div>\n";
@@ -2516,24 +3034,21 @@ XXX
 #
 sub Enhance
 {
-  use Image::Magick;
-
   my($channel, $image, $parameter, $path, $status);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Enhance image.
   #
-  $parameter=$q->param('Parameter');
-  $channel=$q->param('Channel');
-  if ($q->param('clipboard as CLUT'))
+  $parameter=Param('Parameter');
+  $channel=Param('Channel');
+  if (Param('Option') eq 'clipboard as CLUT')
     {
       my($clut, $filename);
 
@@ -2541,49 +3056,50 @@ sub Enhance
       # Use clipboard image as CLUT.
       #
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+        Param('SessionID') . '.mpc';
       $clut=Image::Magick->new;
       $status=$clut->Read($filename);
-      Error($status,$q->Param('Name')) if $#$clut < 0;
-      $image->Remap(image=>$clut,channel=>$channel);
+      Error($status,Param('Name')) if $#$clut < 0;
+      $status=$image->Clut(image=>$clut,channel=>$channel);
+      Error($status,Param('Name')) if "$status";
     }
-  $status=$image->Set('virtual-pixel'=>$q->param('VirtualPixelMethod')) if
-    $q->param('VirtualPixelMethod');
-  $status=$image->AutoGamma() if $q->param('Option') eq 'auto-gamma';
-  $status=$image->AutoLevel() if $q->param('Option') eq 'auto-level';
+  $status=$image->Set('virtual-pixel'=>Param('VirtualPixelMethod')) if
+    Param('VirtualPixelMethod');
+  $status=$image->AutoGamma() if Param('Option') eq 'auto-gamma';
+  $status=$image->AutoLevel() if Param('Option') eq 'auto-level';
   $status=$image->BrightnessContrast(geometry=>$parameter,channel=>$channel) if
-    $q->param('Option') eq 'brightness-contrast *';
-  $status=$image->CLAHE("$parameter") if $q->param('Option') eq 'calhe *';
-  $status=$image->Contrast(sharpen=>'true') if $q->param('Option') eq 'spiff';
-  $status=$image->Contrast(sharpen=>'false') if $q->param('Option') eq 'dull';
+    Param('Option') eq 'brightness-contrast *';
+  $status=$image->CLAHE("$parameter") if Param('Option') eq 'clahe *';
+  $status=$image->Contrast(sharpen=>'true') if Param('Option') eq 'spiff';
+  $status=$image->Contrast(sharpen=>'false') if Param('Option') eq 'dull';
   $status=$image->ContrastStretch(geometry=>$parameter,channel=>$channel) if
-    $q->param('Option') eq 'contrast-stretch *';
-  $status=$image->Equalize(channel=>$channel) if $q->param('Option') eq
+    Param('Option') eq 'contrast-stretch *';
+  $status=$image->Equalize(channel=>$channel) if Param('Option') eq
     'equalize';
   $status=$image->Gamma(gamma=>$parameter,channel=>$channel) if
-    $q->param('Option') eq 'gamma *';
+    Param('Option') eq 'gamma *';
   $status=$image->Level(levels=>$parameter,channel=>$channel) if
-    $q->param('Option') eq 'level *';
-  $status=$image->LinearStretch($parameter) if $q->param('Option') eq
+    Param('Option') eq 'level *';
+  $status=$image->LinearStretch($parameter) if Param('Option') eq
     'linear-stretch *';
-  $status=$image->Modulate(hue=>$parameter) if $q->param('Option') eq 'hue *';
+  $status=$image->Modulate(hue=>$parameter) if Param('Option') eq 'hue *';
   $status=$image->Modulate(saturation=>$parameter)
-    if $q->param('Option') eq 'saturation *';
+    if Param('Option') eq 'saturation *';
   $status=$image->Modulate(brightness=>$parameter)
-    if $q->param('Option') eq 'brightness *';
-  $status=$image->Normalize(channel=>$channel) if $q->param('Option') eq
+    if Param('Option') eq 'brightness *';
+  $status=$image->Normalize(channel=>$channel) if Param('Option') eq
     'normalize';
-  $status=$image->Negate(channel=>$channel) if $q->param('Option') eq 'negate';
+  $status=$image->Negate(channel=>$channel) if Param('Option') eq 'negate';
   $status=$image->SigmoidalContrast(geometry=>$parameter,channel=>$channel) if
-    $q->param('Option') eq 'sigmoidal-contrast *';
-  Error($status,$q->Param('Name')) if "$status";
+    Param('Option') eq 'sigmoidal-contrast *';
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -2662,7 +3178,7 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3\">\n";
   
-  my @methods=Image::Magick->QueryOption('virtual-pixel');
+  my @methods=OptionList('virtual-pixel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
@@ -2670,7 +3186,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @channels=Image::Magick->QueryOption('channel');
+  my @channels=OptionList('channel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
@@ -2690,10 +3206,15 @@ XXX
 #
 sub Error
 {
-  my($message,$qualifier) = @_;
+  my($message, $qualifier) = @_;
 
+  my($errno);
+
+  $errno=$! ? "$!" : '';
   Header($message) unless $header;
-  $qualifier="" unless $qualifier;
+  $message=EscapeHTML($message);
+  $qualifier=EscapeHTML($qualifier);
+  $errno=EscapeHTML($errno);
   print <<XXX;
 <div class="card border-danger shadow-sm mb-4">
   <div class="card-body p-4 text-center">
@@ -2704,14 +3225,13 @@ sub Error
     </div>
     <h4 class="card-title text-danger fw-bold mb-2">$message</h4>
     <p class="card-text text-secondary mb-1">$qualifier</p>
-    <p class="card-text text-muted small mb-3"><code>$!</code></p>
+    <p class="card-text text-muted small mb-3"><code>$errno</code></p>
     <p class="text-secondary mb-0">Press <code>Back</code> to correct the error or choose a navigation item above.</p>
   </div>
 </div>
 XXX
   ;
-  Trailer(0);
-  die $message;
+  Trailer(0);  # ends the request; does not return
 }
 
 #
@@ -2721,23 +3241,19 @@ sub ExpireFiles
 {
   my($path, $age) = @_;
 
-  use File::Path;
+  my(@files, $mtime, $now, $number_files);
 
-  my(@files, $number_files);
-
-  local(*DIR);
-
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
-  opendir(DIR,".");
-  @files=readdir(DIR);
-  closedir(DIR);
-  $number_files=$#files+1;
-  for (@files)
+  opendir(my $directory,$path) || return;
+  @files=grep { !/^\./ && !/^index\.html/ } readdir($directory);
+  closedir($directory);
+  $now=time();
+  $number_files=scalar(@files);
+  for my $file (@files)
   {
-    next if /^\./;
-    next if /^index.html/;
-    next if (time()-(stat($_))[9]) < $age;
-    rmtree($_,0,1);
+    $mtime=(lstat("$path/$file"))[9];
+    next unless defined($mtime);
+    next if ($now-$mtime) < $age;
+    rmtree("$path/$file",0,1);
     $number_files--;
   }
   ExpireFiles($path,$age/2) if
@@ -2759,10 +3275,6 @@ sub FetchImages
 {
   my($url, $type, $depth) = @_;
 
-  use URI::URL;
-  use LWP::UserAgent;
-  use LWP::MediaTypes qw(media_suffix);
-
   my($base, $content, $content_type, $name, $plain_url, $result, $seen,
     $suffix);
 
@@ -2772,9 +3284,7 @@ sub FetchImages
       #
       # Limit to URLs below this one.
       #
-      $user_agent=new LWP::UserAgent;
-      $user_agent->agent('MagickStudio/1.0 ' . $user_agent->agent);
-      $user_agent->env_proxy if $ENV{'http_proxy'};
+      $fetch_count=0;
       $prefix=url($url);
       eval
       {
@@ -2810,11 +3320,13 @@ sub FetchImages
     }
   return($url) if $depth > 2;  # no recursion
   return $url->as_string if ($type ne 'img') and
-    ($url->as_string !~ /^\Q$prefix/o);
+    ($url->as_string !~ /^\Q$prefix/);
   #
   # Fetch image.
   #
-  $result=$user_agent->request(HTTP::Request->new(GET=>$url));
+  Error('Too many documents in the HTTP directory',$plain_url->as_string)
+    if ++$fetch_count > $MaxFetchImages;
+  $result=FetchAgent()->get($url);
   if (!$result->is_success)
     {
       $seen{$plain_url->as_string}="*BAD*";
@@ -2831,26 +3343,25 @@ sub FetchImages
   $name=~s|.*/||;
   $name=~s|\..*||;
   $name="index" unless length($name);
+  $name=SafeBasename($name);
   $suffix=media_suffix($content_type);
-  $name.=".$suffix" if $suffix;
+  $name.=".$suffix" if defined($suffix) && ($suffix =~ /^[A-Za-z0-9]{1,8}\z/);
   $seen{$plain_url->as_string}=$name;
   if ($content_type ne "text/html")
     {
-      local(*FILE);
-
       #
-      # Save document to disk.
+      # Save image to disk.
       #
-      return($name) if $name eq 'back.gif';
-      return($name) if $name eq 'blank.gif';
-      return($name) if $name eq 'image2.gif';
-      $length+=$result->content_length;
+      return($name) unless $content_type =~ m{^image/}i;
+      return($name) if $name =~ /^(?:back|blank|image2)\.gif\z/;
+      $length+=length($content);
       Error('Image size exceeds maximum allowable',$plain_url->as_string)
-        unless $length < (1024*$MaxFilesize);
-      open(FILE,">$name") || Error('Unable to write image file',$name);
-      binmode(FILE);
-      print FILE $content;
-      close(FILE);
+        if $result->header('Client-Aborted') ||
+           ($length >= (1024*$MaxFilesize));
+      open(my $file,'>',$name) || Error('Unable to write image file',$name);
+      binmode($file);
+      print $file $content;
+      close($file);
       return($name);
     }
   #
@@ -2866,52 +3377,48 @@ sub FetchImages
 #
 sub FileTransfer
 {
-  use Image::Magick;
-  use URI::URL;
-  use URI::Escape;
-  use LWP::UserAgent;
-  use LWP::MediaTypes qw(media_suffix);
-
-  my($basename, $directory, $content, $filename, $format, $hostname,
-     $image, $password, $path, $request, $response, $status, $url,
-     $user_agent, $username);
+  my($basename, $directory, $filename, $format, $hostname, $image, $password,
+     $path, $reason, $request, $response, $status, $url, $user_agent,
+     $username);
 
   #
   # Read image.
   #
-  SaveQueryState($q->param('SessionID'),'FileTransfer');
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  $basename=$q->param('Name');
-  $format=$q->param('Magick');
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
+  $basename=Param('Name');
+  $format=CheckWriteFormat(Param('Magick'));
   #
   # Construct FTP URL.
   #
   $action='output';
   $hostname=GetHostname($q->remote_host());
-  $hostname=$q->param('Hostname') if $q->param('Hostname');
+  $hostname=Param('Hostname') if Param('Hostname');
+  Error('Unable to upload image','the FTP server name is not valid') unless
+    $hostname =~ /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?\z/;
+  $reason=CheckHost($hostname);
+  Error('Unable to upload image',$reason) if defined($reason);
   $username='anonymous';
-  $username=$q->param('Username') if $q->param('Username');
+  $username=Param('Username') if Param('Username');
   $password="$username\@$hostname";
-  $password=$q->param('Password') if $q->param('Password');
-  $directory=uri_escape($q->param('Directory'),"^A-Za-z0-9") if ($q->param('Directory'));
+  $password=Param('Password') if Param('Password');
+  $directory=uri_escape(Param('Directory'),"^A-Za-z0-9") if Param('Directory');
   $filename="$basename.$format";
-  $filename=uri_escape($q->param('Filename'),"^A-Za-z0-9") if $q->param('Filename');
+  $filename=uri_escape(Param('Filename'),"^A-Za-z0-9") if Param('Filename');
   $url="ftp://$hostname/$filename";
-  $url="ftp://$hostname/$directory/$filename" if $q->param('Directory');
+  $url="ftp://$hostname/$directory/$filename" if Param('Directory');
   $q->delete('Password');
   $q->delete('Filename');
-  SaveQueryState($q->param('SessionID'),'FileTransfer');
+  SaveQueryState(Param('SessionID'),'FileTransfer');
   #
   # Upload image.
   #
-  $user_agent=new LWP::UserAgent;
+  $user_agent=LWP::UserAgent->new(timeout=>$Timeout,
+    protocols_allowed=>['ftp']);
   $user_agent->agent('MagickStudio/1.0 ' . $user_agent->agent);
   $user_agent->env_proxy if $ENV{'ftp_proxy'};
-  $user_agent->timeout($Timeout);
   $request=HTTP::Request->new(PUT=>$url);
   $request->header('Content-Type','C');
   $request->authorization_basic($username,$password);
@@ -2919,7 +3426,7 @@ sub FileTransfer
   $image->Set(magick=>$format);
   $request->content($image->ImageToBlob());
   $response=$user_agent->request($request);
-  Error(uri_unescape($url),$response->error_as_HTML) unless
+  Error('Unable to upload image',$response->status_line) unless
     $response->is_success;
   Warning('Image uploaded',uri_unescape($url));
 }
@@ -3010,9 +3517,9 @@ XXX
   print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">F/X Properties</div>\n";
   print "<div class=\"card-body p-4\">\n";
   
-  my @distorts=Image::Magick->QueryOption('distort');
-  my @operators=Image::Magick->QueryOption('evaluate');
-  my @functions=Image::Magick->QueryOption('function');
+  my @distorts=OptionList('distort');
+  my @operators=OptionList('evaluate');
+  my @functions=OptionList('function');
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
@@ -3037,9 +3544,9 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @morph_methods=Image::Magick->QueryOption('morphology');
-  my @virt_methods=Image::Magick->QueryOption('virtual-pixel');
-  my @channels=Image::Magick->QueryOption('channel');
+  my @morph_methods=OptionList('morphology');
+  my @virt_methods=OptionList('virtual-pixel');
+  my @channels=OptionList('channel');
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
@@ -3101,8 +3608,6 @@ XXX
 #
 sub GetAddress
 {
-  use Socket;
-
   my($hostname) = @_;
 
   my $address = inet_ntoa(
@@ -3114,15 +3619,26 @@ sub GetAddress
 #
 # Return hostname from host address.
 #
+my(%HostnameCache);
+
 sub GetHostname
 {
-  my($hostname) = @_;
+  my($address) = @_;
 
-  my($address);
+  my($hostname, $name, $packed);
 
-  $address=pack("C4",split(/\./,$hostname));
-  $hostname=(gethostbyaddr($address,2))[0];
-  $hostname;
+  return('localhost') unless defined($address) && length($address);
+  return($HostnameCache{$address}) if exists($HostnameCache{$address});
+  %HostnameCache=() if scalar(keys(%HostnameCache)) > 1024;
+  $hostname=$address;
+  if ($address =~ /^\d+\.\d+\.\d+\.\d+\z/)
+    {
+      $packed=inet_aton($address);
+      $name=gethostbyaddr($packed,AF_INET) if defined($packed);
+      $hostname=$name if defined($name) && ($name =~ /^[A-Za-z0-9.-]+\z/);
+    }
+  $HostnameCache{$address}=$hostname;
+  return($hostname);
 }
 
 #
@@ -3180,8 +3696,6 @@ sub ExitIfBusy
 #
 sub GetTitle
 {
-  use Image::Magick;
-
   my($image) = @_;
 
   my($height, $title, $width);
@@ -3192,11 +3706,11 @@ sub GetTitle
     {
       my($format, $path, $size);
 
-      $path=Untaint(scalar $q->param('Path'));
+      $path=WorkPath();
       $image=Image::Magick->new;
       ($width,$height,$size,$format)=$image->Ping("$path/MagickStudio.mpc");
     }
-  $title=$q->param('Name') . '.' . $q->param('Magick') .  '  ' .  $width .
+  $title=Param('Name') . '.' . Param('Magick') .  '  ' .  $width .
     'x' . $height;
   $title;
 }
@@ -3230,15 +3744,16 @@ sub Header
   $tools{'Upload'}='';
   $tools{'View'}='';
   $q->param(-name=>'ToolType',-value=>'View') unless
-    defined($q->param('ToolType'));
-  $tooltype=$q->param('ToolType');
+    defined(Param('ToolType'));
+  $tooltype=Param('ToolType');
   $tools{$tooltype}.='active';
   #
   # Print the standard HTML header with the MagickStudio logo.
   #
   $header=1;
-  $|=1;
-  print $q->header(-charset=>'UTF-8',expires=>$ExpireCache,@attributes), "\n";
+  print $q->header(-charset=>'UTF-8',-expires=>$ExpireCache,
+    -Referrer_Policy=>'same-origin',-X_Content_Type_Options=>'nosniff',
+    @attributes), "\n";
   print $q->start_html(
     -meta=>{
       'charset'=>'utf-8',
@@ -3282,19 +3797,21 @@ sub Header
       </style>"
     ],
   ), "\n";
-  $script=$q->script_name;
-  $cacheID=$q->param('CacheID');
-  $sessionID=$q->param('SessionID');
-  $path=$q->param('Path');
-  $name=$q->param('Name');
-  $magick=$q->param('Magick');
-  $url=$q->script_name;
-  $url.='?CacheID=' . $q->param('CacheID') if $q->param('CacheID');
-  $url.=';SessionID=' . $q->param('SessionID') if $q->param('SessionID');
-  $url.=';Path=' . $q->param('Path') if  $q->param('Path');
-  $url.=';Name=' . $q->param('Name') if  $q->param('Name');
-  $url.=';Magick=' . $q->param('Magick') if  $q->param('Magick');
-  $url.=';Action=mogrify';
+  #
+  # Everything interpolated into the page below is escaped here.
+  #
+  $script=EscapeHTML($q->script_name);
+  $cacheID=EscapeHTML(Param('CacheID'));
+  $sessionID=EscapeHTML(Param('SessionID'));
+  $path=EscapeHTML(Param('Path'));
+  $name=EscapeHTML(Param('Name'));
+  $magick=EscapeHTML(Param('Magick'));
+  $url='';
+  for $p ('CacheID','SessionID','Path','Name','Magick')
+  {
+    $url.="$p=" . uri_escape(Param($p)) . ';' if length(Param($p));
+  }
+  $url=EscapeHTML($q->script_name . '?' . $url . 'Action=mogrify');
   print <<XXX;
   <script>
     function setTheme(theme) {
@@ -3419,21 +3936,18 @@ XXX
 #
 sub Identify
 {
-  use Image::Magick;
-
   my($class, $filename, $format, $height, $image, $images, $matte,
     $magick, $path, $status, $width, $x);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $images=Image::Magick->new(precision=>6);
   $status=$images->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$images < 0;
-  $magick=$q->param('Magick');
-  $filename=$q->param('Name') . '.' . $magick;
+  Error($status,Param('Name')) if $#$images < 0;
+  $magick=Param('Magick');
+  $filename=Param('Name') . '.' . $magick;
   $images->Set(filename=>$filename,magick=>$magick);
   #
   # Display image on web page.
@@ -3496,10 +4010,10 @@ sub Mogrify
     'Comment'=>\&CommentForm
   );
 
-  $tooltype=scalar $q->param('ToolType');
+  $tooltype=Param('ToolType');
   View() unless defined($tooltype);
-  Error('Unable to view image','no path is defined') unless $q->param('Path');
-  RestoreQueryState(scalar $q->param('SessionID'),scalar $q->param('Path'),
+  Error('Unable to view image','no path is defined') unless Param('Path');
+  RestoreQueryState(Param('SessionID'),Param('Path'),
     $tooltype);
   $function=$Tools{$tooltype};
   &$function() if defined($function);
@@ -3602,60 +4116,53 @@ sub RateLimitExceeded
 #
 sub Resize
 {
-  use Image::Magick;
-
   my($blur, $filter, $geometry, $image, $montage, $path, $status, $support,
     $value);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Resize image.
   #
-  $image->Set(gravity=>scalar $q->param('Gravity'));
-  $q->param('Geometry') =~ /(\d+)\D*(\d*)/;
-  Error('Image area exceeds maximum allowable',$q->param('Name'))
-    if $1 && $2 && (($1*$2) > (1024*$MaxImageArea));
-  Error('Image area exceeds maximum allowable',$q->param('Name'))
-    if $1 && !$2 && (($1*$1) > (1024*$MaxImageArea));
+  $image->Set(gravity=>Param('Gravity'));
+  CheckImageArea(Param('Geometry'));
   $geometry='100%';
-  $geometry=$q->param('Geometry') if $q->param('Geometry');
+  $geometry=Param('Geometry') if Param('Geometry');
   $filter='Undefined';
-  $filter=$q->param('FilterType') if $q->param('FilterType');
-  $image->Set('filter:support'=>scalar $q->param('SupportFactor'))
-    if $q->param('SupportFactor');
-  $image->Set('filter:blur'=>scalar $q->param('BlurFactor'))
-    if $q->param('BlurFactor');
+  $filter=Param('FilterType') if Param('FilterType');
+  $image->Set('filter:support'=>Param('SupportFactor'))
+    if Param('SupportFactor');
+  $image->Set('filter:blur'=>Param('BlurFactor'))
+    if Param('BlurFactor');
   $status=$image->AdaptiveResize(geometry=>$geometry,filter=>$filter)
-    if $q->param('Algorithm') eq 'adaptive resize *';
+    if Param('Algorithm') eq 'adaptive resize *';
   $status=$image->LiquidRescale(geometry=>$geometry) if
-    $q->param('Algorithm') eq 'liquid rescale *';
+    Param('Algorithm') eq 'liquid rescale *';
   $status=$image->Resize(geometry=>$geometry,filter=>$filter) if
-    $q->param('Algorithm') eq 'resize *';
-  $status=$image->Scale($geometry) if $q->param('Algorithm') eq 'scale *';
-  $status=$image->Sample($geometry) if $q->param('Algorithm') eq 'sample *';
-  $status=$image->Magnify() if $q->param('Algorithm') eq 'double size';
-  $status=$image->Minify() if $q->param('Algorithm') eq 'half size';
+    Param('Algorithm') eq 'resize *';
+  $status=$image->Scale($geometry) if Param('Algorithm') eq 'scale *';
+  $status=$image->Sample($geometry) if Param('Algorithm') eq 'sample *';
+  $status=$image->Magnify() if Param('Algorithm') eq 'double size';
+  $status=$image->Minify() if Param('Algorithm') eq 'half size';
   $status=$image->Extent(geometry=>$geometry,background=>
-    $q->param('BackgroundColor')) if $q->param('Algorithm') eq 'extent *';
+    Param('BackgroundColor')) if Param('Algorithm') eq 'extent *';
   $status=$image->Resample(density=>$geometry,filter=>$filter) if
-    $q->param('Algorithm') eq 'resample *';
-  $status=$image->Thumbnail($geometry) if $q->param('Algorithm') eq
+    Param('Algorithm') eq 'resample *';
+  $status=$image->Thumbnail($geometry) if Param('Algorithm') eq
     'thumbnail *';
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -3664,8 +4171,6 @@ sub Resize
 #
 sub ResizeForm
 {
-  use Image::Magick;
-
   my($height, $image, @OptionTypes, $path, $width);
 
   @OptionTypes=
@@ -3685,8 +4190,7 @@ sub ResizeForm
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   ($width,$height)=$image->Ping("$path/MagickStudio.mpc");
   $q->delete('Geometry');
@@ -3722,7 +4226,7 @@ XXX
   print "<div class=\"mb-4\">\n";
   print "<label class=\"fw-bold mb-2\">Scaling Method</label>\n";
   print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Algorithm',-values=>@OptionTypes,-columns=>3,-class=>'form-check-input'), "\n";
+  print $q->radio_group(-name=>'Algorithm',-values=>@OptionTypes,-columns=>3,-default=>'resize *',-class=>'form-check-input'), "\n";
   print "</div>\n";
   print "</div>\n";
 
@@ -3738,11 +4242,14 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3 mb-3\">\n";
   
-  my @filter_types=Image::Magick->QueryOption('filter');
+  my @filter_types=OptionList('filter');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-id=>'FilterType',-name=>'FilterType',-values=>[@filter_types]), "\n";
   print "<label for=\"FilterType\">Filter</label>\n";
+  print "</div>\n";
+  print "</div>\n";
+
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->textfield(-class=>'form-control',-name=>'SupportFactor',-size=>25,-value=>'0.0',-placeholder=>'Support'), "\n";
@@ -3759,7 +4266,7 @@ XXX
   print "</div>\n";
 
   print "<div class=\"row g-3\">\n";
-  my @gravity_types=Image::Magick->QueryOption('gravity');
+  my @gravity_types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@gravity_types]), "\n";
@@ -3786,19 +4293,15 @@ XXX
 #
 sub RestoreQueryState
 {
-  no strict 'subs';
-
   my($session, $path, $tooltype) = @_;
 
   my($filename);
 
-  local(*DATA);
-
-  $filename=Untaint($DocumentRoot . $DocumentDirectory .
-    "/session_info/$session.$tooltype");
-  open(DATA,$filename) || return;
-  $q=CGI->new(DATA);
-  close(DATA);
+  $filename=SessionFile($session,$tooltype);
+  return unless defined($filename);
+  open(my $fh,'<',$filename) || return;
+  $q=CGI->new($fh);
+  close($fh);
   $q->param(-name=>'Path',-value=>$path);
 }
 
@@ -3807,33 +4310,39 @@ sub RestoreQueryState
 #
 sub SaveQueryState
 {
-  no strict 'subs';
-
   my($session, $tooltype) = @_;
 
-  my($filename, $path, $remote_host);
+  my($filename, %secrets);
 
-  local(*DATA);
-
-  $path=$DocumentRoot . $DocumentDirectory . "/session_info";
-  $filename=Untaint("$path/$session.$tooltype");
-  open(DATA,">$filename") || Error('Unable to view image',$filename);
-  $q->save(DATA);
-  print DATA "pid: $$\n";
-  print DATA "image locator: ", $q->param('File'), "\n" if $q->param('File');
-  print DATA "image locator: ", scalar $q->param('URL'), "\n"
-    if $q->param('URL');
-  $remote_host='localhost';
-  $remote_host=$q->remote_host() if $q->remote_host();
-  print DATA "server name: ", $q->server_name(), "\n" if $q->server_name();
-  print DATA "remote host: ", GetHostname($remote_host), "\n";
-  print DATA "remote addr: ", $q->remote_addr(), "\n" if $q->remote_addr();
-  print DATA "remote ident: ", $q->remote_ident(), "\n" if $q->remote_ident();
-  print DATA "remote user: ", $q->remote_user(), "\n" if $q->remote_user();
-  print DATA "user name: ", $q->user_name(), "\n" if  $q->user_name();
-  print DATA "user agent: ", $q->user_agent(), "\n" if $q->user_agent();
-  print DATA "time stamp: ", scalar(localtime), "\n";
-  close(DATA);
+  $filename=SessionFile($session,$tooltype);
+  Error('Unable to view image','your session has expired')
+    unless defined($filename);
+  #
+  # Never write credentials to the session file.
+  #
+  for my $name ('Password','Passphrase')
+  {
+    $secrets{$name}=Param($name);
+    $q->delete($name);
+  }
+  open(my $fh,'>',$filename) || Error('Unable to view image');
+  $q->save($fh);
+  print $fh "pid: $$\n";
+  print $fh "image locator: ", Param('File'), "\n" if Param('File');
+  print $fh "image locator: ", Param('URL'), "\n" if Param('URL');
+  print $fh "server name: ", $q->server_name(), "\n" if $q->server_name();
+  print $fh "remote addr: ", $q->remote_addr(), "\n" if $q->remote_addr();
+  print $fh "remote ident: ", $q->remote_ident(), "\n" if $q->remote_ident();
+  print $fh "remote user: ", $q->remote_user(), "\n" if $q->remote_user();
+  print $fh "user name: ", $q->user_name(), "\n" if $q->user_name();
+  print $fh "user agent: ", $q->user_agent(), "\n" if $q->user_agent();
+  print $fh "time stamp: ", scalar(localtime), "\n";
+  close($fh);
+  for my $name (keys(%secrets))
+  {
+    $q->param(-name=>$name,-value=>$secrets{$name})
+      if defined($secrets{$name});
+  }
 }
 
 #
@@ -3932,9 +4441,9 @@ XXX
       #
       $image=Image::Magick->new;
       $path="";
-      $path=Untaint(scalar $q->param('Path')) if $q->param('Path');
+      $path=Param('Path') if IsWorkPath(Param('Path'));
       $filename="$path/MagickStudio.gif";
-      if (-e $filename)
+      if (($path ne '') && (-e $filename))
         {
           ($width,$height)=$image->Ping("$filename" . '[0]');
           $url=substr($path,length($DocumentRoot));
@@ -3944,13 +4453,13 @@ XXX
             "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
         }
       $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.gif';
+        Param('SessionID') . '.gif';
       if (-e $filename)
         {
           ($width,$height)=$image->Ping("$filename" . '[0]');
           print "<div class=\"d-inline-block mb-3\">\n";
           print "<img alt=\"Clipboard image thumbnail\" title=\"Clipboard Image\" src=\"$DocumentDirectory/",
-            "clipboard/", $q->param('SessionID'), ".gif\" border=\"0\" ",
+            "clipboard/", Param('SessionID'), ".gif\" border=\"0\" ",
             "width=\"$width\" height=\"$height\" ",
             "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
         }
@@ -4057,63 +4566,70 @@ XXX
 #
 sub Transform
 {
-  use Image::Magick;
-
   my($color, $image, $parameter, $path, $status);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
+  Error($status,Param('Name')) if $#$image < 0;
   #
   # Transform image.
   #
-  $parameter=$q->param('Parameter');
-  $image->Set(fuzz=>scalar $q->param('Fuzz')) if $q->param('Fuzz');
-  $image->Set(background=>scalar $q->param('BackgroundColor'));
-  $image->Set(gravity=>scalar $q->param('Gravity'));
+  $parameter=Param('Parameter');
+  $image->Set(fuzz=>Param('Fuzz')) if Param('Fuzz');
+  $image->Set(background=>Param('BackgroundColor'));
+  $image->Set(gravity=>Param('Gravity'));
   $status=$image->AffineTransform([split(/[ ,]+/,$parameter)]) if
-    $q->param('Option') eq 'affine *';
-  $status=$image->AutoOrient() if $q->param('Option') eq 'auto-orient';
-  $status=$image->Trim() if $q->param('Option') eq 'trim';
-  $status=$image->Crop("$parameter") if $q->param('Option') eq 'crop *';
-  $status=$image->Chop("$parameter") if $q->param('Option') eq 'chop *';
-  $image=$image->Coalesce() if $q->param('Option') eq 'coalesce';
-  $status=$image->Colorspace($q->param('Colorspace')) if
-    $q->param('Option') eq 'colorspace';
-  $status=$image->Deconstruct() if $q->param('Option') eq 'deconstruct';
-  $status=$image->Deskew($parameter) if $q->param('Option') eq 'deskew';
-  $status=$image=$image->Flatten() if $q->param('Option') eq 'flatten';
-  $status=$image->Flop() if $q->param('Option') eq 'flop';
-  $status=$image->Flip() if $q->param('Option') eq 'flip';
-  $image=$image->Layers(method=>$q->param('LayerMethod')) if
-    $q->param('Option') eq 'layers';
-  $status=$image->Rotate(90) if $q->param('Option') eq 'rotate right';
-  $status=$image->Rotate(-90) if $q->param('Option') eq 'rotate left';
+    Param('Option') eq 'affine *';
+  $status=$image->AutoOrient() if Param('Option') eq 'auto-orient';
+  $status=$image->Trim() if Param('Option') eq 'trim';
+  $status=$image->Crop("$parameter") if Param('Option') eq 'crop *';
+  $status=$image->Chop("$parameter") if Param('Option') eq 'chop *';
+  if (Param('Option') =~ /^(?:coalesce|flatten|layers)\z/)
+    {
+      my($result);
+
+      #
+      # These methods return a new image sequence rather than a status.
+      #
+      $result=$image->Coalesce() if Param('Option') eq 'coalesce';
+      $result=$image->Flatten() if Param('Option') eq 'flatten';
+      $result=$image->Layers(method=>Param('LayerMethod'))
+        if Param('Option') eq 'layers';
+      Error($result,Param('Name')) if !ref($result);
+      $image=$result;
+    }
+  $status=$image->Colorspace(Param('Colorspace')) if
+    Param('Option') eq 'colorspace';
+  $status=$image->Deconstruct() if Param('Option') eq 'deconstruct';
+  $status=$image->Deskew($parameter) if Param('Option') eq 'deskew';
+  $status=$image->Flop() if Param('Option') eq 'flop';
+  $status=$image->Flip() if Param('Option') eq 'flip';
+  $status=$image->Rotate(90) if Param('Option') eq 'rotate right';
+  $status=$image->Rotate(-90) if Param('Option') eq 'rotate left';
   $color='none';
-  $color=$q->param('BackgroundColor') if $q->param('BackgroundColor');
+  $color=Param('BackgroundColor') if Param('BackgroundColor');
   $status=$image->Rotate(degrees=>$parameter,background=>$color) if
-    $q->param('Option') eq 'rotate *';
-  $status=$image->Shave("$parameter") if $q->param('Option') eq 'shave *';
-  $status=$image->Shear("$parameter") if $q->param('Option') eq 'shear *';
-  $status=$image->Splice("$parameter") if $q->param('Option') eq 'splice *';
-  $status=$image->Roll("$parameter") if $q->param('Option') eq 'roll *';
-  $image->Set(page=>'0x0+0+0') if $q->param('Repage') eq 'on';
-  $status=$image->Transpose() if $q->param('Option') eq 'transpose';
-  $status=$image->Transverse() if $q->param('Option') eq 'transverse';
-  $status=$image->UniqueColors() if $q->param('Option') eq 'unique colors';
-  Error($status,$q->Param('Name')) if "$status";
+    Param('Option') eq 'rotate *';
+  $status=$image->Shave("$parameter") if Param('Option') eq 'shave *';
+  $status=$image->Shear("$parameter") if Param('Option') eq 'shear *';
+  $status=$image->Splice("$parameter") if Param('Option') eq 'splice *';
+  $status=$image->Roll("$parameter") if Param('Option') eq 'roll *';
+  $image->Set(page=>'0x0+0+0') if Param('Repage') eq 'on';
+  $status=$image->Transpose() if Param('Option') eq 'transpose';
+  $status=$image->Transverse() if Param('Option') eq 'transverse';
+  $status=$image->UniqueColors() if Param('Option') eq 'unique colors';
+  Error($status,Param('Name')) if "$status";
   #
   # Write image.
   #
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -4169,7 +4685,7 @@ XXX
   print $q->hidden(-name=>'ToolType'), "\n";
   print $q->hidden(-name=>'Name'), "\n";
   print $q->hidden(-name=>'Magick'), "\n";
-  print $q->hidden(-name=>'Action',-class=>'btn btn-primary',-value=>'resize'), "\n";
+  print $q->hidden(-name=>'Action',-class=>'btn btn-primary',-value=>'transform'), "\n";
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
@@ -4204,7 +4720,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @gravity_types=Image::Magick->QueryOption('gravity');
+  my @gravity_types=OptionList('gravity');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@gravity_types]), "\n";
@@ -4212,7 +4728,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @colorspace_types=Image::Magick->QueryOption('colorspace');
+  my @colorspace_types=OptionList('colorspace');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Colorspace',-values=>[@colorspace_types],-default=>'sRGB'), "\n";
@@ -4222,7 +4738,7 @@ XXX
   print "</div>\n";
 
   print "<div class=\"row g-3 mb-3\">\n";
-  my @layer_types=Image::Magick->QueryOption('layers');
+  my @layer_types=OptionList('layers');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'LayerMethod',-values=>[@layer_types],-default=>'Optimize'), "\n";
@@ -4252,167 +4768,126 @@ XXX
 }
 
 #
-# Untaint Perl variable.
-#
-sub Untaint
-{
-  my($filename) = @_;
-
-  if ($filename =~ /\&\;\`\'\"\|*?\~\<\>\^()\[\]\{\}\$\n\r/)
-    {
-      $filename=~s/\&\;\`\'\"\|*?\~\<\>\^()\[\]\{\}\$\n\r/\?/g;
-      Error('Your filename contains prohibited characters',$filename);
-    }
-  $filename;
-}
-
-#
 # Upload image.
 #
 sub Upload
 {
-  no strict 'refs';
-  no strict 'subs';
-
-  use Image::Magick;
-  use LWP::Simple;
-  use File::Basename;
-  use File::Copy;
-  use Digest::SHA3;
-
-  my(@attributes, $basename, $digest, $extent, @extents, $filename, $format,
-     $i, $image, $magick, $path, $session, $status, $scene);
+  my($basename, $density, $filename, $format, $handle, $image, $magick,
+     $meta, $path, $scene, $session, $size, $status, $upload_format);
 
   #
   # Expire files.
   #
-  $path=$DocumentRoot . $DocumentDirectory;
-  if ((time()-$LastExpireSweep) >= 60)
-    {
-      $LastExpireSweep=time();
-      ExpireFiles("$path/workarea",$ExpireThreshold);
-      ExpireFiles("$path/clipboard",$ExpireThreshold);
-      ExpireFiles("$path/tmp",$ExpireThreshold);
-      ExpireFiles("$path/session_info",7*$ExpireThreshold);
-      ExpireFiles("$path/comments",14*$ExpireThreshold);
-    }
+  ExpireWorkFiles();
   #
-  # Read image.
+  # Validate the upload parameters.
   #
   Error('You must specify either an image filename or URL') unless
-    ($q->param('File') || $q->param('URL') || $q->param('Meta'));
-  CreateWorkDirectory(undef);
-  $path=$q->param('Path');
+    (Param('File') || Param('URL') || Param('Meta'));
+  $upload_format=Param('Format');
+  $upload_format='Implicit' unless length($upload_format);
+  Error('Unsupported image format',$upload_format) unless
+    grep { $_ eq $upload_format } @UploadTypes;
   $format='';
-  $format=$q->param('Format') . ':'
-    if ($q->param('Format') && (scalar $q->param('Format') ne 'Implicit'));
+  $format=$upload_format . ':' if $upload_format ne 'Implicit';
   $scene='';
-  $scene='[' . scalar $q->param('Scene') . ']' if $q->param('Scene');
-  $image=Image::Magick->new;
-  $image->Set(font=>$DefaultFont);
-  $image->Set(density=>scalar $q->param('Density')) if $q->param('Density');
-  $image->Set(size=>scalar $q->param('SizeGeometry')) if
-    $q->param('SizeGeometry');
-  if ($q->param('File'))
+  if (length(Param('Scene')))
     {
-      #
-      # Copy data file to workarea.
-      #
-      $filename=Untaint(scalar $q->param('File'));
-      copy($q->upload('File'),'MagickStudio.dat') ||
-        copy(\*$filename,'MagickStudio.dat') ||
-          getstore($filename,'MagickStudio.dat');
-      if (-z 'MagickStudio.dat')
-        {
-          $q->param('SizeGeometry')=~/(\d+)\D*(\d*)/;
-          Error('Image area exceeds maximum allowable',$q->param('Name'))
-            if $1 && $2 && (($1*$2) > (1024*$MaxImageArea));
-          Error('Image area exceeds maximum allowable',$q->param('Name'))
-            if $1 && !$2 && (($1*$1) > (1024*$MaxImageArea));
-          $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc' if $filename eq 'clipboard:';
-          $format=$q->param('Format') . ':' if $q->param('Format');
-          $status=$image->Read("$format$filename$scene");
-          Error($status,$q->Param('Name')) if $#$image < 0;
-          $status=$image->Write('MagickStudio.dat');
-          Error($status,$q->Param('Name')) if "$status";
-          $format='';
-        }
+      Error('Invalid scene',Param('Scene')) unless
+        Param('Scene') =~ /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*\z/;
+      $scene='[' . Param('Scene') . ']';
     }
-  else
+  $density=Param('Density');
+  Error('Invalid density',$density) if length($density) &&
+    ($density !~ /^\d{1,4}(?:\.\d+)?(?:x\d{1,4}(?:\.\d+)?)?\z/);
+  $size=Param('SizeGeometry');
+  Error('Invalid image size',$size) if length($size) &&
+    ($size !~ /^\d+(?:x\d+)?(?:[-+]\d+)?\z/);
+  CheckImageArea($size);
+  #
+  # Copy the image to MagickStudio.dat in a new work directory.
+  #
+  CreateWorkDirectory(undef);
+  $path=Param('Path');
+  $magick='';
+  $handle=$q->upload('File');
+  if (Param('File'))
     {
-      if ($q->param('URL'))
+      #
+      # Copy the uploaded file.
+      #
+      $filename=Param('File');
+      Error('Unable to read image file',$filename) unless
+        defined($handle) && copy($handle,'MagickStudio.dat');
+    }
+  elsif (Param('URL'))
+    {
+      $filename=Param('URL');
+      if ($filename !~ /\/$/)
         {
-          $filename=Untaint(scalar $q->param('URL'));
-          if (!($filename =~ /\/$/))
-            {
-              #
-              # Copy HTTP content to MagickStudio.dat.
-              #
-              getstore($filename,'MagickStudio.dat');
-              if ((-f 'MagickStudio.dat') && (-s 'MagickStudio.dat'))
-                {
-                  if (($filename =~ /.html$/) || ($filename =~ /.htm$/))
-                    {
-                      #
-                      # Convert HTML content to Postscript.
-                      #
-                      @extents=$image->Ping("$filename");
-                      $extent=0;
-                      for ($i=0; $i < $#extents; $i+=4)
-                        { $extent+=$extents[$i]*$extents[$i+1]; }
-                      Error('Image extents exceeds maximum allowable') if
-                        $extent && ($extent > (1024*$MaxImageExtent));
-                      $status=$image->Read($filename);
-                      Error($status,$q->Param('Name')) if $#$image < 0;
-                      $status=$image->Write('MagickStudio.dat');
-                      Error($status,$q->Param('Name')) if "$status";
-                    }
-                }
-            }
-          else
-            {
-              #
-              # Copy all images in HTTP directory to MagickStudio.dat.
-              #
-              FetchImages($filename,undef,0);
-              @extents=$image->Ping("*");
-              $extent=0;
-              for ($i=0; $i < $#extents; $i+=4)
-                { $extent+=$extents[$i]*$extents[$i+1]; }
-              Error('Image extents exceeds maximum allowable',$q->Param('Name'))
-                if $extent && ($extent > (1024*$MaxImageExtent));
-              $status=$image->Read("*");
-              Error($status,$q->Param('Name')) if $#$image < 0;
-              $status=$image->Write('MagickStudio.dat');
-              Error($status,$q->Param('Name')) if "$status";
-              chop($filename);
-            }
+          #
+          # Copy the HTTP content.
+          #
+          FetchURL($filename,'MagickStudio.dat');
+          $format='html:' if ($format eq '') && ($filename =~ /\.html?$/i);
         }
       else
         {
-          if ($q->param('Meta') && ($q->param('Format') ne 'Implicit'))
-            {
-              $filename=Untaint(scalar $q->param('Meta'));
-              $q->param('SizeGeometry') =~ /(\d+)\D*(\d*)/;
-              Error('Image area exceeds maximum allowable',$q->param('Name'))
-                if $1 && $2 && (($1*$2) > (1024*$MaxImageArea));
-              Error('Image area exceeds maximum allowable',$q->param('Name'))
-                if $1 && !$2 && (($1*$1) > (1024*$MaxImageArea));
-              $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-                $q->param('SessionID') . '.mpc' if $filename eq 'clipboard:';
-              $format=$q->param('Format') . ':' if $q->param('Format');
-              $status=$image->Read("$format$filename$scene");
-              Error($status,$q->Param('Name')) if $#$image < 0;
-              $image->Set(magick=>'mpc');
-              $status=$image->Write('MagickStudio.dat');
-              Error($status,$q->Param('Name')) if "$status";
-              $image->Set(magick=>'mpc');
-              $format='';
-            }
-          }
+          #
+          # Copy all the images in the HTTP directory.
+          #
+          FetchImages($filename,undef,0);
+          $image=Image::Magick->new;
+          CheckImageExtent($image,'*');
+          $status=$image->Read('*');
+          Error($status,Param('Name')) if $#$image < 0;
+          $magick=$image->Get('magick');
+          $image->Set(magick=>'mpc');
+          $status=$image->Write('MagickStudio.dat');
+          Error($status,Param('Name')) if "$status";
+          $format='';
+          chop($filename);
+        }
+      $filename=~s/[?#].*$//s;
     }
-  $magick=$image->Get('magick');
+  else
+    {
+      #
+      # Generate the image from the Meta string, e.g. xc:white.
+      #
+      $meta=Param('Meta');
+      Error('You must specify either an image filename or URL')
+        if $upload_format eq 'Implicit';
+      Error('Unsupported image format',
+        "$upload_format requires an image file or URL")
+        unless $MetaTypes{$upload_format};
+      $filename=SafeText($meta);
+      if ($upload_format eq 'text')
+        {
+          #
+          # The text coder reads a file; render the Meta string itself.
+          #
+          open(my $fh,'>','MagickStudio.txt') ||
+            Error('Unable to read image file');
+          print $fh $meta, "\n";
+          close($fh);
+          $filename="$path/MagickStudio.txt";
+        }
+      $image=Image::Magick->new;
+      $image->Set(font=>$DefaultFont);
+      $image->Set(density=>$density) if length($density);
+      $image->Set(size=>$size) if length($size);
+      $status=$image->Read("$format$filename$scene");
+      Error($status,Param('Name')) if $#$image < 0;
+      unlink('MagickStudio.txt');
+      $magick='png';
+      $image->Set(magick=>'mpc');
+      $status=$image->Write('MagickStudio.dat');
+      Error($status,Param('Name')) if "$status";
+      $filename=$meta;
+      $format='';
+      $scene='';
+    }
   Error('Unable to read image file',$filename)
     unless (-f 'MagickStudio.dat') && (-s 'MagickStudio.dat');
   Error('Image size exceeds maximum allowable',$filename)
@@ -4422,67 +4897,59 @@ sub Upload
   #
   $image=Image::Magick->new;
   $image->Set(font=>$DefaultFont);
-  $image->Set(density=>scalar $q->param('Density')) if $q->param('Density');
-  $image->Set(size=>scalar $q->param('SizeGeometry')) if $q->param('SizeGeometry');
-  @extents=$image->Ping("$format$path/MagickStudio.dat$scene");
-  $extent=0;
-  for ($i=0; $i < $#extents; $i+=4) { $extent+=$extents[$i]*$extents[$i+1]; }
-  Error('Image extents exceeds maximum allowable',$q->Param('Name'))
-    if $extent && ($extent > (1024*$MaxImageExtent));
-  $image=Image::Magick->new;
-  $image->Set(density=>scalar $q->param('Density')) if $q->param('Density');
+  $image->Set(density=>$density) if length($density);
+  $image->Set(size=>$size) if length($size);
+  CheckImageExtent($image,"$format$path/MagickStudio.dat$scene");
   $status=$image->Read("$format$path/MagickStudio.dat$scene");
-  Error($status,$q->Param('Name')) if $#$image < 0;
-  $magick=$image->Get('magick') if $image->Get('magick') ne 'MPC';
+  Error($status,Param('Name')) if $#$image < 0;
+  $magick=$image->Get('magick') if uc($image->Get('magick')) ne 'MPC';
   unlink('MagickStudio.dat');
-  if (length($q->param('Passphrase')) > 0)
+  if (length(Param('Passphrase')) > 0)
     {
       my($passphrase);
 
-      $passphrase=$q->param('Passphrase');
+      $passphrase=Param('Passphrase');
       $image->Decipher($passphrase);
     }
-  if (defined($q->param('Channel')))
+  if (defined(Param('Channel')))
     {
       my($channel);
 
-      $channel=$q->param('Channel');
+      $channel=Param('Channel');
       $image->Separate($channel) unless $channel eq 'All';
     }
-  $basename=scalar $filename;
-  $filename=~/^((?:.*[:\\\/])?)(.*)(\..*)/s;
-  $basename=$2 if $2;
-  $basename=~s/ //g;
-  $basename=~s/#//g;
+  $basename=$filename;
+  $basename=~s/^.*[:\\\/]//s;
+  $basename=~s/\.[^.]*$//;
+  $basename=SafeBasename($basename);
   $q->param(-name=>'Name',-value=>$basename);
-  $magick=~tr/A-Z/a-z/;
+  $magick=lc($magick);
+  $magick='png' if ($magick !~ /^[a-z0-9][a-z0-9+-]{0,31}\z/) ||
+    $UnsafeFormats{$magick} || $MetaTypes{$magick};
   $q->param(-name=>'Magick',-value=>$magick);
-  $digest=Digest::SHA3->new(512);
-  $digest->add($HashDigestSalt,$image->Get('signature'),scalar $filename,
-    $q->remote_addr(),time(),{},rand(),$$);
-  $session=$digest->hexdigest;
-  if (defined($q->param('SessionID')))
+  $session=RandomToken();
+  if (defined(Param('SessionID')))
     {
-      my($clipboard, $filename);
+      my($clipboard, $clipboard_file);
 
       #
-      # Paste file to clipboard.
+      # Carry the clipboard over to the new session.
       #
-      $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        $q->param('SessionID') . '.mpc';
+      $clipboard_file=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
+        Param('SessionID') . '.mpc';
       $clipboard=Image::Magick->new;
-      $status=$clipboard->Read($filename);
-      push(@$image,@$clipboard) if defined($q->param('Append'));
+      $status=$clipboard->Read($clipboard_file);
+      push(@$image,@$clipboard) if defined(Param('Append'));
       if ($#$clipboard >= 0)
         {
-          $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
+          $clipboard_file=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
             $session;
-          $status=$clipboard->Write(filename=>"$filename.mpc");
-          Error($status,$q->Param('Name')) if "$status";
+          $status=$clipboard->Write(filename=>"$clipboard_file.mpc");
+          Error($status,Param('Name')) if "$status";
           $clipboard=$clipboard->Coalesce();
           $clipboard->Resize($IconSize);
-          $status=$clipboard->Write("$filename.gif");
-          Error($status,$q->Param('Name')) if "$status";
+          $status=$clipboard->Write("$clipboard_file.gif");
+          Error($status,Param('Name')) if "$status";
         }
     }
   $q->param(-name=>'SessionID',-value=>$session);
@@ -4494,7 +4961,7 @@ sub Upload
   #
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -4503,34 +4970,7 @@ sub Upload
 #
 sub UploadForm
 {
-  my($action, $filename, @UploadTypes, $url, $version, $load_average);
-
-  #
-  # Define input image formats.
-  #
-  @UploadTypes=
-  (
-    'Implicit',
-    'caption',
-    'cmyk',
-    'fax',
-    'gradient',
-    'granite',
-    'gray',
-    'hald',
-    'label',
-    'mono',
-    'netscape',
-    'pango',
-    'pattern',
-    'plasma',
-    'rgb',
-    'rgba',
-    'text',
-    'uyvy',
-    'xc',
-    'yuv'
-  );
+  my($action, $filename, $url, $version);
 
   #
   # Display input image form.
@@ -4556,7 +4996,7 @@ XXX
   $version=Image::Magick::Q16HDRI->VERSION if !defined($version);
   $version=Image::Magick::Q32->VERSION if !defined($version);
   $version=Image::Magick::Q32HDRI->VERSION if !defined($version);
-  $action=$url . "?CacheID=" . $q->param('CacheID') .  ";Action=view";
+  $action=$url . "?CacheID=" . Param('CacheID') .  ";Action=view";
   print $q->start_multipart_form(-action=>$action,-method=>'POST');
   print $q->hidden(-name=>'SessionID'), "\n";
   
@@ -4573,8 +5013,8 @@ XXX
   print "</div>\n";
 
   $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-    $q->param('SessionID')  . '.mpc';
-  if ((-e $filename) && defined($q->param('SessionID')))
+    Param('SessionID')  . '.mpc';
+  if ((-e $filename) && defined(Param('SessionID')))
     {
       print "<div class=\"form-check mb-3\">\n";
       print $q->checkbox(-class=>'form-check-input',-name=>'Append',-label=>' Append to clipboard image.'), "\n";
@@ -4590,7 +5030,7 @@ XXX
 
   print <<XXX;
 <div class="alert alert-secondary shadow-sm border-0 mb-4">
-  An example <a href="$url?URL=$ExampleImage;Action=view" class="alert-link">image</a> is available to explore features of <code>Magick Online Studio</code>, version $version.
+  An example <a href="$url?URL=@{[ uri_escape($ExampleImage) ]};Action=view" class="alert-link">image</a> is available to explore features of <code>Magick Online Studio</code>, version $version.
 </div>
 
 <div class="row g-4 mb-4">
@@ -4634,7 +5074,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @interlace_types=Image::Magick->QueryOption('interlace');
+  my @interlace_types=OptionList('interlace');
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
@@ -4651,7 +5091,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @channels=Image::Magick->QueryOption('channel');
+  my @channels=OptionList('channel');
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
@@ -4695,36 +5135,35 @@ XXX
 #
 sub View
 {
-  use Image::Magick;
-
   my($basename, $bordercolor, $extent, @extents, $fill, $i, $image, $method,
      $path, $points, $primitive, $status);
 
   #
   # Read image.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   $image=Image::Magick->new;
   @extents=$image->Ping("$path/MagickStudio.mpc");
   $extent=0;
   for ($i=0; $i < $#extents; $i+=4) { $extent+=$extents[$i]*$extents[$i+1]; }
-  Error('Image extents exceeds maximum allowable',$q->Param('Name'))
+  Error('Image extents exceeds maximum allowable',Param('Name'))
     if $extent && ($extent > (1024*$MaxImageExtent));
   $status=$image->Read("$path/MagickStudio.mpc");
-  Error($status,$q->Param('Name')) if $#$image < 0;
-  if ($q->param('Primitive') ne 'None')
+  Error($status,Param('Name')) if $#$image < 0;
+  if (defined(Param('Primitive')) && (Param('Primitive') ne 'None'))
     {
       #
       # Paint image.
       #
-      $image->Set(fuzz=>$q->param('Fuzz')) if $q->param('Fuzz');
-      $primitive=$q->param('Primitive');
-      $basename=$q->param('Name');
+      $image->Set(fuzz=>Param('Fuzz')) if Param('Fuzz');
+      $primitive=Param('Primitive');
+      Error('Unsupported paint type',$primitive)
+        unless $primitive =~ /^(?:Color|Matte)\z/;
+      $basename=Param('Name');
       my $width=$image->Get('columns');
       my $height=$image->Get('rows');
-      my $x=$q->param("$basename.x");
-      my $y=$q->param("$basename.y");
+      my $x=Param("$basename.x");
+      my $y=Param("$basename.y");
       my $page=$image->Get('page');
       if ($page =~ /(\d+\.*\d*)x(\d+\.*\d*)\+(\d+\.*\d*)\+(\d+\.*\d*)/)
         {
@@ -4733,20 +5172,22 @@ sub View
           $x-=$3;
           $y-=$4;
         }
-      $points=$x . ',' . $y;
+      $points=int($x) . ',' . int($y);
       $fill='none';
-      $fill=$q->param('Color') if $q->param('Color');
+      $fill=Param('Color') if Param('Color');
       if ($fill eq '@clipboard')
         {
           $fill='@' . $DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            $q->param('SessionID') . '.mpc';
+            Param('SessionID') . '.mpc';
         }
       $bordercolor='none';
-      $bordercolor=$q->param('BorderColor') if $q->param('BorderColor');
-      $method=$q->param('Method');
+      $bordercolor=Param('BorderColor') if Param('BorderColor');
+      $method=Param('Method');
+      Error('Unsupported paint method',$method)
+        unless grep { $_ eq $method } OptionList('method');
       $status=$image->Draw(primitive=>$primitive,points=>$points,fill=>$fill,
         bordercolor=>$bordercolor,method=>$method);
-      Error($status,$q->Param('Name')) if "$status";
+      Error($status,Param('Name')) if "$status";
     }
   #
   # Write image.
@@ -4754,7 +5195,7 @@ sub View
   CreateWorkDirectory(1);
   Header(GetTitle($image));
   $status=$image->Write(filename=>'MagickStudio.mpc');
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   ViewForm($image);
 }
 
@@ -4763,8 +5204,6 @@ sub View
 #
 sub ViewForm
 {
-  use Image::Magick;
-
   my($image) = @_;
 
   my($basename, $coalesce, $filesize, $format, $height, $icon, %mimes, $path,
@@ -4780,8 +5219,7 @@ sub ViewForm
   #
   # Ensure image resources are within bounds.
   #
-  $path=Untaint(scalar $q->param('Path'));
-  chdir($path) || Error('Your image has expired',scalar $q->param('Name'));
+  $path=WorkPath(1);
   if (!$image)
     {
       #
@@ -4789,19 +5227,20 @@ sub ViewForm
       #
       $image=Image::Magick->new;
       $status=$image->Read("$path/MagickStudio.mpc");
-      Error($status,$q->Param('Name')) if $#$image < 0;
+      Error($status,Param('Name')) if $#$image < 0;
       Header(GetTitle($image));
     }
   #
   # Convert the image to viewable format.
   #
-  $icon=$image->Coalesce();
+  $coalesce=$image->Coalesce();
+  Error($coalesce,Param('Name')) if !ref($coalesce);
+  $icon=$coalesce->Clone();
   $icon->Resize($IconSize);
   $status=$icon->Write(filename=>'MagickStudio.gif');
-  Error($status,$q->Param('Name')) if "$status";
-  $basename=$q->param('Name');
+  Error($status,Param('Name')) if "$status";
+  $basename=Param('Name');
   $format='png';
-  $coalesce=$image->Coalesce();
   if ($#$coalesce > 0)
     {
       $format='gif';
@@ -4809,7 +5248,7 @@ sub ViewForm
     }
   $coalesce->Set(interlace=>'none');
   $status=$coalesce->Write("$basename.$format");
-  Error($status,$q->Param('Name')) if "$status";
+  Error($status,Param('Name')) if "$status";
   #
   # Display View form.
   #
@@ -4839,12 +5278,12 @@ XXX
     -src=>"$url/$basename.$format",-border=>0,-width=>$width,-height=>$height,
     -style=>"cursor:crosshair"), "\n";
   
-  if (defined($q->param("$basename.x")) || defined($q->param("$basename.y")))
+  if (defined(Param("$basename.x")) || defined(Param("$basename.y")))
     {
       my $width=$coalesce->Get('columns');
       my $height=$coalesce->Get('rows');
-      my $x=$q->param("$basename.x");
-      my $y=$q->param("$basename.y");
+      my $x=Param("$basename.x");
+      my $y=Param("$basename.y");
       print "<div class=\"bg-body-tertiary rounded border p-2 mt-3 d-inline-block text-start small\"><samp>$x,$y: ";
       my $page=$coalesce->Get('page');
       if ($page =~ /(\d+\.*\d*)x(\d+\.*\d*)\+(\d+\.*\d*)\+(\d+\.*\d*)/)
@@ -4909,7 +5348,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
 
-  my @method_types=Image::Magick->QueryOption('method');
+  my @method_types=OptionList('method');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-name=>'Method',-values=>[@method_types]), "\n";
@@ -4952,9 +5391,11 @@ XXX
 #
 sub Warning
 {
-  my($message,$qualifier) = @_;
+  my($message, $qualifier) = @_;
 
   Header($message);
+  $message=EscapeHTML($message);
+  $qualifier=EscapeHTML($qualifier);
   print <<XXX;
 <div class="card border-warning shadow-sm mb-4">
   <div class="card-body p-4 text-center">
@@ -4970,8 +5411,7 @@ sub Warning
 </div>
 XXX
   ;
-  Trailer(1);
-  die $message;
+  Trailer(1);  # ends the request; does not return
 }
 
 #
@@ -4980,85 +5420,93 @@ XXX
 #
 setpriority(0,0,getpriority(0,0)+4);  # be nice
 $CGI::POST_MAX=1024*$MaxFilesize;
-our ($image, $compare, $composite);
-my $MAX_REQUESTS  = 200; 
-my $request_count = 0;
-while ($q = CGI::Fast->new)
+%Functions=
+(
+  'annotate'=>\&ChooseTool,
+  'compare'=>\&ChooseTool,
+  'composite'=>\&ChooseTool,
+  'decorate'=>\&ChooseTool,
+  'draw'=>\&ChooseTool,
+  'effect'=>\&ChooseTool,
+  'enhance'=>\&ChooseTool,
+  'generate'=>\&ChooseTool,
+  'identify'=>\&ChooseTool,
+  'mogrify'=>\&Mogrify,
+  'Mogrify'=>\&Mogrify,
+  'output'=>\&ChooseTool,
+  'quantize'=>\&ChooseTool,
+  'resize'=>\&ChooseTool,
+  'send'=>\&ChooseTool,
+  'transform'=>\&ChooseTool,
+  'upload'=>\&FileTransfer,
+  'view'=>\&ChooseTool,
+);
+$request_count=0;
+while ($q=CGI::Fast->new)
 {
+  my($error);
+
   $request_count++;
   eval
   {
+    my($filename, $function);
+
+    #
+    # A request that runs away (e.g. an expensive F(x) expression) is ended
+    # by the default SIGALRM action, which terminates this worker.  A Perl
+    # handler would not do: it cannot interrupt a call into ImageMagick.
+    #
+    $SIG{ALRM}='DEFAULT';
+    alarm($RequestTimeout) if $RequestTimeout;
     $timer=time;
     %seen=();
     $header=undef;
     $action=undef;
-    $q->autoEscape(undef);
     if (RateLimitExceeded() != 0)
       {
         $!=0;
         SendRateLimitError($RateLimitWindow);
         die "FCGI_DONE\n";
       }
+    Error('Unable to process your request',$q->cgi_error) if $q->cgi_error;
+    ValidateRequest();
     $q->delete('CacheID');
     $q->param(-name=>'CacheID',-value=>rand($timer+$$));
     #
     # Choose function as determined by the query and environment.
     #
-    $action=$q->param('Action');
+    $action=Param('Action');
     $q->delete('Action');
     #
     # New work (uploads or the upload form) is refused immediately when the
     # server is busy, before any image is read or any form is built.
     #
-    ExitIfBusy() if defined($q->param('File')) || defined($q->param('URL')) || !defined($action);
-    Upload() if defined($q->param('File'));
-    Upload() if defined($q->param('URL'));
+    ExitIfBusy() if defined(Param('File')) || defined(Param('URL')) ||
+      !defined($action);
+    Upload() if defined(Param('File')) || defined(Param('URL'));
     UploadForm() unless defined($action);
-    my $session = $q->param('SessionID');
-    my $filename = Untaint($DocumentRoot . $DocumentDirectory .
-      "/session_info/$session.Upload");
-    UploadForm() unless -e $filename;
-    Error('You must specify a filename or URL') unless $q->param('Path');
-    %Functions=
-    (
-      'annotate'=>\&ChooseTool,
-      'compare'=>\&ChooseTool,
-      'composite'=>\&ChooseTool,
-      'decorate'=>\&ChooseTool,
-      'draw'=>\&ChooseTool,
-      'effect'=>\&ChooseTool,
-      'enhance'=>\&ChooseTool,
-      'generate'=>\&ChooseTool,
-      'identify'=>\&ChooseTool,
-      'mogrify'=>\&Mogrify,
-      'Mogrify'=>\&Mogrify,
-      'output'=>\&ChooseTool,
-      'quantize'=>\&ChooseTool,
-      'resize'=>\&ChooseTool,
-      'send'=>\&ChooseTool,
-      'transform'=>\&ChooseTool,
-      'upload'=>\&FileTransfer,
-      'view'=>\&ChooseTool,
-    );
-    my $function = $Functions{$action};
+    $filename=SessionFile(Param('SessionID'),'Upload');
+    UploadForm() unless defined($filename) && (-e $filename);
+    Error('You must specify a filename or URL') unless Param('Path');
+    $function=$Functions{$action};
     &$function() if defined($function);
     Error('Request failed due to malformed query');
   };
-  undef $image;
-  undef $compare;
-  undef $composite;
+  $error=$@;
+  alarm(0);
   $q=undef;
-  if ($@ && $@ !~ /^FCGI_DONE/)
+  $ENV{TMPDIR}=$DocumentRoot . $DocumentDirectory . "/tmp";
+  if ($error && ($error !~ /^FCGI_DONE/))
     {
       #
       # An unexpected error escaped our own Error()/Warning() handling.
       # Log it and move on to the next request instead of letting it
       # kill the persistent worker.
       #
-      warn "MagickStudio request error: $@";
+      warn "MagickStudio request error: $error";
     }
   #
   # Recycle the worker only after the current request has been served.
   #
-  last if $request_count >= $MAX_REQUESTS;
+  last if $MaxRequests && ($request_count >= $MaxRequests);
 }

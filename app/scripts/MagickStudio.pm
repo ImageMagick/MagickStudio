@@ -26,4 +26,9 @@ our $Timeout = 120;  # timeout value for uploading an image
 #
 our $RateLimitWindow  = 60;  # seconds
 our $RateLimitMaxHits = 30;  # max requests per IP per window
+our $RateLimitShareFile = '/dev/shm/magickstudio-ratelimit.mmap';  # shared mmap cache (must be writable by the FastCGI user)
+our $RateLimitLockFile = '/dev/shm/magickstudio-ratelimit.lock';  # serializes creation of the share file
+our $RateLimitCacheSize = '8m';  # total cache size (~40k active IPs at 8m)
+our $RateLimitPageSize = '64k';  # cache page size (each page has its own lock)
+our $RateLimitIPv6Prefix = 64;  # IPv6 addresses are limited per prefix (bits, multiple of 8)
 1; 

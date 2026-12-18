@@ -60,7 +60,9 @@ BEGIN {
 use CGI::Fast;
 use CGI::Carp qw/fatalsToBrowser/;
 use Sys::Hostname;
+use Cache::FastMmap;
 use Fcntl qw(:flock);
+use Socket qw(inet_pton AF_INET6);
 use JSON::PP qw(encode_json);
 use Encode qw(encode_utf8);
 use MagickStudio;
@@ -76,7 +78,8 @@ my $LastExpireSweep=0;  # time of the last expiry sweep (throttled to once a min
 our($ContactInfo, $Debug, $DefaultFont, $DocumentDirectory, $DocumentRoot, $ExampleImage,
     $ExpireCache, $ExpireThreshold, $HashDigestSalt, $IconSize, $LoadAverageThreshold,
     $MaxFilesize, $MaxImageArea, $MaxImageExtent, $MaxWorkFiles, $MinExpireAge, $RateLimitWindow,
-    $RateLimitMaxHits, $RedirectURL, $SponsorIcon, $SponsorURL, $Timeout);
+    $RateLimitMaxHits, $RateLimitShareFile, $RateLimitLockFile, $RateLimitCacheSize,
+    $RateLimitPageSize, $RateLimitIPv6Prefix, $RedirectURL, $SponsorIcon, $SponsorURL, $Timeout);
 
 #
 # Change these variables to reflect your environment.
@@ -3444,7 +3447,18 @@ sub Identify
       <pre class="mb-0 overflow-auto text-body-secondary" style="max-height: 65vh;"><code>
 XXX
   ;
-  $images->Identify();
+  my $info="$path/MagickStudio.txt";
+  open(my $fh,'>',$info) || Error('Unable to identify image',$info);
+  $images->Identify(file=>$fh);
+  close($fh);
+  if (open($fh,'<',$info))
+    {
+      local $/;
+      my $text=<$fh>;
+      close($fh);
+      print $q->escapeHTML($text);
+    }
+  unlink($info);
   print <<XXX;
 </code></pre>
     </div>
@@ -3493,35 +3507,94 @@ sub Mogrify
 }
 
 #
-# Per-IP sliding-window rate limiter across all FastCGI workers.
+# Per-IP sliding-window rate limiter shared across all FastCGI workers.
 #
-sub RateLimitExceeded {
-  my ($ip, $now, $state_file, $fh, @timestamps);
+# State lives in a Cache::FastMmap memory-mapped file, so every worker sees
+# the same counters and they survive worker recycling.  Each entry holds the
+# hit timestamps (packed 32-bit ints) from the last $RateLimitWindow seconds.
+# Entries expire on their own once an IP goes idle, so no sweeper is needed.
+#
+my($RateCache, $RateCachePid);
 
-  $ip = $q->remote_addr() || 'unknown';
-  $ip =~ s/[^0-9a-fA-F:.]//g;
-  $ip = 'unknown' if $ip eq '';
-  $state_file = "$DocumentRoot$DocumentDirectory/session_info/rate-limit-$ip.lock";
-  if (!open($fh, '+<', $state_file)) {
-    open($fh, '+>', $state_file) or return 0;
-  }
-  flock($fh, LOCK_EX) or do { close($fh); return 0; };
-  seek($fh, 0, 0) or do { close($fh); return 0; };
-  @timestamps = map { chomp; $_ } <$fh>;
-  $now = time();
-  @timestamps = grep { /^\d+$/ && ($now - $_) >= 0 && ($now - $_) < $RateLimitWindow } @timestamps;
-  if (scalar(@timestamps) >= $RateLimitMaxHits) {
-    flock($fh, LOCK_UN);
-    close($fh);
-    return 1;
-  }
-  push(@timestamps, $now);
-  seek($fh, 0, 0) or do { close($fh); return 0; };
-  truncate($fh, 0) or do { close($fh); return 0; };
-  print $fh "$_\n" for @timestamps;
-  flock($fh, LOCK_UN);
-  close($fh);
-  return 0;
+sub RateCache
+{
+  if (!$RateCache || ($RateCachePid != $$))
+    {
+      my($lock);
+
+      #
+      # Serialize creation: workers racing to create the share file at the
+      # same moment (e.g. after a reboot) would otherwise clobber each other.
+      #
+      open($lock,'>>',$RateLimitLockFile) || return(undef);
+      flock($lock,LOCK_EX) || do { close($lock); return(undef); };
+      $RateCache=Cache::FastMmap->new(
+        share_file=>$RateLimitShareFile,
+        init_file=>0,          # never wipe entries written by other workers
+        unlink_on_exit=>0,
+        cache_size=>$RateLimitCacheSize,
+        page_size=>$RateLimitPageSize,
+        expire_time=>$RateLimitWindow+5,
+        raw_values=>1          # values are packed by us, no serializer
+      );
+      flock($lock,LOCK_UN);
+      close($lock);
+      $RateCachePid=$$;
+    }
+  return($RateCache);
+}
+
+sub RateLimitKey
+{
+  my($ip);
+
+  $ip=$q->remote_addr() || 'unknown';
+  if ($ip =~ /:/)
+    {
+      my($binary);
+
+      #
+      # IPv6: rate limit per prefix (/64 by default), since a client
+      # typically controls a whole prefix.
+      #
+      my($bytes);
+
+      $binary=inet_pton(AF_INET6,$ip);
+      return('unknown') unless defined($binary);
+      $bytes=int(($RateLimitIPv6Prefix || 64)/8);
+      $bytes=16 if $bytes > 16;
+      $bytes=1 if $bytes < 1;
+      return('v6:' . unpack('H*',substr($binary,0,$bytes)));
+    }
+  $ip=~s/[^0-9.]//g;
+  $ip='unknown' if $ip eq '';
+  return($ip);
+}
+
+sub RateLimitExceeded
+{
+  my($blocked, $cache, $now);
+
+  $cache=eval { RateCache() };
+  return(0) unless $cache;  # fail open if the cache is unavailable
+  $now=time();
+  $blocked=0;
+  eval
+  {
+    $cache->get_and_set(RateLimitKey(),sub
+    {
+      my(undef, $packed) = @_;
+
+      my @hits=grep { (($now-$_) >= 0) && (($now-$_) < $RateLimitWindow) }
+        unpack('N*',defined($packed) ? $packed : '');
+      if (scalar(@hits) >= $RateLimitMaxHits)
+        { $blocked=1; }
+      else
+        { push(@hits,$now); }
+      return(pack('N*',@hits));
+    });
+  };
+  return($blocked);
 }
 
 #

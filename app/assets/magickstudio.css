@@ -1,0 +1,283 @@
+/* MagickStudio Help — theme layer on top of Bootstrap 5.3.9 */
+
+:root,
+[data-bs-theme="light"] {
+  --ms-accent: #6f42c1;
+  --ms-accent-rgb: 111, 66, 193;
+  --ms-surface: #ffffff;
+  --ms-page: #f5f6fa;
+  --ms-code-bg: #f3f1f8;
+}
+
+[data-bs-theme="dark"] {
+  --ms-accent: #b197fc;
+  --ms-accent-rgb: 177, 151, 252;
+  --ms-surface: #1b1e24;
+  --ms-page: #121418;
+  --ms-code-bg: #262a33;
+}
+
+body {
+  background-color: var(--ms-page);
+  --bs-link-color-rgb: var(--ms-accent-rgb);
+  --bs-link-hover-color-rgb: var(--ms-accent-rgb);
+}
+
+/* ---------- Navbar ---------- */
+.ms-navbar {
+  background-color: var(--ms-surface);
+}
+.ms-navbar .navbar-brand img {
+  width: 28px;
+  height: auto;
+}
+.ms-navbar .navbar-brand .brand-sub {
+  font-weight: 400;
+  color: var(--bs-secondary-color);
+}
+
+/* ---------- Content surface ---------- */
+.ms-article {
+  background-color: var(--ms-surface);
+  border: 1px solid var(--bs-border-color-translucent);
+  border-radius: 1rem;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+.ms-article h1 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.ms-article h2 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  scroll-margin-top: 5rem;
+}
+.ms-article p,
+.ms-article li {
+  line-height: 1.65;
+}
+.ms-eyebrow {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ms-accent);
+  font-weight: 600;
+}
+
+/* ---------- Code ---------- */
+.ms-article code,
+.ms-article kbd.ms-key {
+  color: inherit;
+  background-color: var(--ms-code-bg);
+  padding: 0.1em 0.35em;
+  border-radius: 0.3rem;
+  font-size: 0.875em;
+}
+.ms-article pre.ms-code {
+  background-color: var(--ms-code-bg);
+  border: 1px solid var(--bs-border-color-translucent);
+  border-radius: 0.5rem;
+  padding: 0.875rem 1rem;
+  font-size: 0.875rem;
+  margin-bottom: 1rem;
+  white-space: pre;
+  overflow-x: auto;
+}
+.ms-article pre.ms-code code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+}
+.ms-syntax {
+  font-family: var(--bs-font-monospace);
+}
+.ms-syntax var {
+  font-style: italic;
+  color: var(--ms-accent);
+}
+
+/* ---------- Option lists (definition lists) ---------- */
+.ms-options {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.75rem;
+  margin-bottom: 1.5rem;
+  overflow: hidden;
+}
+.ms-options > div {
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--bs-border-color);
+  scroll-margin-top: 5rem;
+}
+.ms-options > div:first-child {
+  border-top: 0;
+}
+.ms-options > div:target {
+  background-color: rgba(var(--ms-accent-rgb), 0.08);
+  box-shadow: inset 3px 0 0 var(--ms-accent);
+}
+.ms-options dt {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+.ms-options dd {
+  margin: 0;
+  color: var(--bs-body-color);
+}
+.ms-options dd > :last-child {
+  margin-bottom: 0;
+}
+.ms-options dd pre.ms-code {
+  margin-top: 0.5rem;
+}
+
+/* "On this page" chips */
+.ms-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.ms-jump a {
+  font-size: 0.8125rem;
+  text-decoration: none;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 50rem;
+  padding: 0.2rem 0.7rem;
+  color: var(--bs-body-color);
+  background-color: var(--ms-surface);
+}
+.ms-jump a:hover,
+.ms-jump a:focus-visible {
+  border-color: var(--ms-accent);
+  color: var(--ms-accent);
+}
+
+/* Pattern / keyword grids */
+.ms-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.375rem;
+  padding: 0;
+  list-style: none;
+  margin-bottom: 1.25rem;
+}
+.ms-chips li code {
+  display: block;
+  padding: 0.35rem 0.6rem;
+}
+
+/* Tables */
+.ms-article .table {
+  font-size: 0.9375rem;
+}
+.ms-article .table code {
+  white-space: nowrap;
+}
+
+/* ---------- Color table ---------- */
+.ms-swatch {
+  display: inline-block;
+  width: 2.75rem;
+  height: 1.5rem;
+  border-radius: 0.35rem;
+  border: 1px solid rgba(127, 127, 127, 0.45);
+  vertical-align: middle;
+}
+.ms-swatch.is-transparent {
+  background-image:
+    linear-gradient(45deg, #ccc 25%, transparent 25%),
+    linear-gradient(-45deg, #ccc 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ccc 75%),
+    linear-gradient(-45deg, transparent 75%, #ccc 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+.ms-color-table thead th {
+  position: sticky;
+  top: 3.6rem;
+  z-index: 1;
+  background-color: var(--ms-surface);
+}
+.ms-color-table td {
+  vertical-align: middle;
+}
+.ms-copy {
+  --bs-btn-padding-y: 0.1rem;
+  --bs-btn-padding-x: 0.45rem;
+  --bs-btn-font-size: 0.75rem;
+}
+
+/* ---------- Offcanvas topics ---------- */
+.ms-topics .list-group-item {
+  border: 0;
+  border-radius: 0.5rem !important;
+  padding: 0.4rem 0.75rem;
+}
+.ms-topics .list-group-item.active {
+  background-color: rgba(var(--ms-accent-rgb), 0.12);
+  color: var(--ms-accent);
+  font-weight: 600;
+}
+.ms-topics .offcanvas-body h2 {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--bs-secondary-color);
+  margin: 1.25rem 0 0.4rem 0.75rem;
+}
+.ms-topics .offcanvas-body h2:first-child {
+  margin-top: 0;
+}
+
+/* Hub cards */
+.ms-hub .card {
+  border-radius: 0.875rem;
+  background-color: var(--ms-surface);
+}
+.ms-hub .card a {
+  text-decoration: none;
+}
+.ms-hub .card a:hover {
+  text-decoration: underline;
+}
+
+/* Pager */
+.ms-pager a {
+  text-decoration: none;
+  display: block;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  background-color: var(--ms-surface);
+  height: 100%;
+}
+.ms-pager a:hover {
+  border-color: var(--ms-accent);
+}
+.ms-pager small {
+  display: block;
+  color: var(--bs-secondary-color);
+}
+
+@media print {
+  .ms-navbar, .ms-pager, .ms-jump-wrap, footer, .offcanvas { display: none !important; }
+  .ms-article { border: 0; padding: 0; }
+  body { background: #fff; }
+}
+
+/* Accent-colored primary buttons */
+.btn-primary {
+  --bs-btn-bg: #6f42c1;
+  --bs-btn-border-color: #6f42c1;
+  --bs-btn-hover-bg: #5a32a3;
+  --bs-btn-hover-border-color: #5a32a3;
+  --bs-btn-active-bg: #4e2b8f;
+  --bs-btn-active-border-color: #4e2b8f;
+  --bs-btn-focus-shadow-rgb: 111, 66, 193;
+  --bs-btn-disabled-bg: #6f42c1;
+  --bs-btn-disabled-border-color: #6f42c1;
+}
+.breadcrumb a { text-decoration: none; }
+.breadcrumb a:hover { text-decoration: underline; }
+:focus-visible { outline-color: var(--ms-accent); }

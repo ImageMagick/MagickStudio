@@ -1,204 +1,222 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Image Effects</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Special effects (FX) · MagickStudio Help</title>
+<meta name="description" content="Apply artistic effects, channel operations, color lookups and per-pixel math expressions.">
+<meta name="color-scheme" content="light dark">
+<script>(function(){try{var t=localStorage.getItem('ms-theme');}catch(e){}if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-bs-theme',t);})();</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+<link rel="stylesheet" href="assets/magickstudio.css">
+</head>
+<body>
+<a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary btn-sm" style="z-index:2000" href="#main">Skip to content</a>
 
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"/><meta content="width=device-width, initial-scale=1" name="viewport"/></head>
-<body class="bg-light text-dark"><div class="container my-5"><div class="row justify-content-center"><div class="col-lg-8">
-<h1>Image Effects</h1>
-<hr class="my-4"/>
-<p>You have your choice of these special effects:</p>
-<dl class="dl-modern">
-<dd class="text-muted ms-3">
-<dl>
-<dt class="fw-bold mt-3"><b>channel F(x)</b></dt>
-<dd class="text-muted ms-3">exchange, extract, or copy one or more image channels.
-<p>The expression consists of one or more channels, either mnemonic or numeric (e.g. red, 1), separated by certain operation symbols as follows:</p>
-<pre class="text">
-  &lt;=&gt;     exchange two channels (e.g. red&lt;=&gt;blue)
-  =&gt;      copy one channel to another channel (e.g. red=&gt;green)
-  =       assign a constant value to a channel (e.g. red=50%)
-  ,       write new image with channels in the specified order (e.g. red, green)
-  |       replace the specified channel in the first image with the specified
-          channel in the second image (e.g. red | green)
-  ;       separate each specified channel to its own image (e.g. red; green;
-          blue)
-</pre>
-<p>For example, to create 3 grayscale images from the red, green, and blue channels of an image, use:</p>
-<pre class="text">
-  -channel-fx "red; green; blue"
-</pre>
-<p>A channel without an operation symbol implies separate (i.e, semicolon).</p>
-<pre class="text">
-  red; green; blue
-</pre>
-</dd>
-<dt class="fw-bold mt-3"><b>Charcoal drawing</b></dt>
-<dd class="text-muted ms-3">simulate a charcoal drawing. Good parameter values are odd
-numbers from 3 to 31</dd>
-<dt class="fw-bold mt-3"><b>Clut</b></dt>
-<dd class="text-muted ms-3">apply the clipboard image as a color lookup table to the image.</dd>
-<dt class="fw-bold mt-3"><b>Color-matrix</b></dt>
-<dd class="text-muted ms-3">This option permits saturation changes, hue rotation, luminance to alpha, and various other effects.  Although variable-sized transformation matrices can be used, typically one uses a 5x5 matrix for an RGBA image and a 6x6 for CMYKA (or RGBA with offsets).  The matrix is similar to those used by Adobe Flash except offsets are in column 6 rather than 5 (in support of CMYKA images) and offsets are normalized (divide Flash offset by 255).
+<nav class="navbar ms-navbar border-bottom sticky-top" aria-label="Help navigation">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="Help.html">
+      <img src="images/magick.png" alt="" width="28" height="37" onerror="this.remove()">
+      <span>MagickStudio <span class="brand-sub">Help</span></span>
+    </a>
+    <div class="d-flex align-items-center gap-2">
+      <a class="btn btn-sm btn-outline-secondary d-none d-sm-inline-flex" href="./scripts/MagickStudio.cgi">Open MagickStudio</a>
+      <button id="ms-theme-toggle" class="btn btn-sm btn-outline-secondary" type="button" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme"><svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg><svg class="icon-sun d-none" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708"/></svg></button>
+      <button class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" type="button" data-bs-toggle="offcanvas" data-bs-target="#ms-topics" aria-controls="ms-topics"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/></svg><span>Topics</span></button>
+    </div>
+  </div>
+</nav>
 
-As an example, to add contrast to an image with offsets, try this
-<pre>
-  <i>1.5 0.0 0.0 0.0, 0.0, -0.157 0.0 1.5 0.0 0.0, 0.0, -0.157 0.0 0.0 1.5 0.0, 0.0, -0.157 0.0 0.0 0.0 1.0, 0.0,  0.0 0.0 0.0 0.0 0.0, 1.0,  0.0 0.0 0.0 0.0 0.0, 0.0,  1.0</i>
-</pre></dd>
-<dt class="fw-bold mt-3"><b>Convolve</b></dt>
-<dd class="text-muted ms-3">apply a convolution kernel to the image. Given the kernel
-<i>order</i>, you would supply <i>order*order</i> float values. For
-example, the parameter would look like this for a 3x3 Gaussian
-kernel:</dd>
-<dd class="text-muted ms-3">
-<pre>
-    <i>1, 2, 1, 2, 4, 2, 1, 2, 1</i>
-</pre></dd>
-<dt class="fw-bold mt-3"><b>Distort</b></dt>
-<dd class="text-muted ms-3">distort an image with as defined by a source and destination quadrilateral.</dd>
-<dd class="text-muted ms-3">The parameter is a set of coordinate pairs (e.g. x1,y1,u1,v1 x2,y2,u2,v2 ...).</dd>
-<dt class="fw-bold mt-3"><b>Evaluate</b></dt>
-<dd class="text-muted ms-3">evaluate an arithmetic, relational, or logical expression.</dd>
-<dd class="text-muted ms-3">The parameter is a value to evaluate against each pixel.</dd>
-<dt class="fw-bold mt-3"><b>Function</b></dt>
-<dd class="text-muted ms-3">apply function to image.</dd>
-<dd class="text-muted ms-3">The parameter is a set of coordinate pairs (e.g. x1,y1,u1,v1 x2,y2,u2,v2 ...).</dd>
-<dt class="fw-bold mt-3"><b>Fx</b></dt>
-<dd class="text-muted ms-3">evaluate expression for each pixel in the specified channel.  The Fx expressions includes any combination of the following:
-<li> <em>x</em> <kbd>^</kbd> <em>y</em>:  exponentiation (<em>x<sup>y</sup></em>)</li>
-<li> <kbd>(</kbd> ... <kbd>)</kbd>:  grouping</li>
-<li> <em>x</em> <kbd>*</kbd> <em>y</em>:  multiplication (the asterisk <kbd>*</kbd> is optional, for example, <kbd>2u</kbd> or <kbd>2(x+y)</kbd> are acceptable)</li>
-<li> <em>x</em> <kbd>/</kbd> <em>y</em>:  division</li>
-<li> <em>x</em> <kbd>%</kbd> <em>y</em>:  modulo</li>
-<li> <em>x</em> <kbd>+</kbd> <em>y</em>:  addition</li>
-<li> <em>x</em> <kbd>-</kbd> <em>y</em>:  subtraction</li>
-<li> <em>x</em> <kbd>&lt;&lt;</kbd> <em>y</em>:  left shift</li>
-<li> <em>x</em> <kbd>&gt;&gt;</kbd> <em>y</em>:  right shift</li>
-<li> <em>x</em> <kbd>&lt;</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x</em> &lt; <em>y</em>,  otherwise 0.0</li>
-<li> <em>x</em> <kbd>&lt;=</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x</em> &lt;= <em>y</em>,  otherwise 0.0</li>
-<li> <em>x</em> <kbd>&gt;</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x</em> &gt; <em>y</em>,  otherwise 0.0</li>
-<li> <em>x</em> <kbd>&gt;=</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x</em> &gt;= <em>y</em>,  otherwise 0.0</li>
-<li> <em>x</em> <kbd>==</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x </em>==<em> y</em>, otherwise 0.0</li>
-<li> <em>x</em> <kbd>!=</kbd> <em>y</em>:  boolean relation, returns value 1.0 if <em>x </em>!=<em> y</em>, otherwise 0.0</li>
-<li> <em>x</em> <kbd>&amp;</kbd> <em>y</em>:  binary AND</li>
-<li> <em>x</em> <kbd>|</kbd> <em>y</em>:  binary OR</li>
-<li> <em>x</em> <kbd>&amp;&amp;</kbd> <em>y</em>:  logical AND connective, returns value 1.0 if <em>x</em> &gt; 0 and <em>y</em> &gt; 0,  otherwise 0.0</li>
-<li> <em>x</em> <kbd>||</kbd> <em>y</em>:  logical OR connective (inclusive), returns value 1.0 if <em>x</em> &gt; 0 or <em>y</em> &gt; 0 (or both),  otherwise 0.0</li>
-<li> <kbd>~</kbd><em>x</em>:  logical NOT operator, returns value 1.0 if <em>not</em> <em>x</em> &gt; 0,  otherwise 0.0</li>
-<li> <kbd>+</kbd><em>x</em>:  unary plus, returns 1.0*value</li>
-<li> <kbd>-</kbd><em>x</em>:  unary minus, returns -1.0*value</li>
-<li> <em>x</em> <kbd>?</kbd> <em>y</em> : <em>z</em>: ternary conditional expression, returns value <em>y</em> if <em>x</em> &gt; 0, otherwise <em>z</em>; only one ternary conditional permitted per statement</li>
-<li> <em>x</em> <kbd>=</kbd> <em>y</em>: assignment </li>
-<li> <em>x</em> <kbd>;</kbd> <em>y</em>: statement separator </li>
-<li> <kbd>pi</kbd>:  constant (3.141659...)</li>
-<li> <kbd>e</kbd>:  constant (2.71828...)</li>
-<li> <kbd>QuantumRange</kbd>:  constant maximum pixel value (255 for Q8, 65535 for Q16)</li>
-<li> <kbd>QuantumScale</kbd>:  constant 1.0/<kbd>QuantumRange</kbd></li>
-<li> <kbd>intensity</kbd>:  pixel intensity</li>
-<li> <kbd>hue</kbd>:  pixel hue</li>
-<li> <kbd>saturation</kbd>:  pixel saturation</li>
-<li> <kbd>luminosity</kbd>:  pixel luminosity</li>
-<li> <kbd>red, green, blue</kbd>, etc.:  color names</li>
-<li> <kbd>#ccc, #cbfed0, #b9e1cc00</kbd>, etc.:  color hex values</li>
-<li> <kbd>rgb(), rgba(), cmyk(), cmyka(), hsl(), hsla()</kbd>:  color functions</li>
-<li> <kbd>s,t,u,v,n,i,j,w,h,z,r,g,b,a,o,c,y,m,k</kbd>:  symbols</li>
-<li> <kbd>abs(</kbd><em>x</em><kbd>)</kbd>:  absolute value function</li>
-<li> <kbd>acos(</kbd><em>x</em><kbd>)</kbd>:  arc cosine function</li>
-<li> <kbd>alt(</kbd><em>x</em><kbd>)</kbd>:  sign alternation function (returns 1 if <kbd>int(</kbd><em>x</em><kbd>)</kbd> is even, -1 if <kbd>int(</kbd><em>x</em><kbd>)</kbd> is odd)</li>
-<li> <kbd>asin(</kbd><em>x</em><kbd>)</kbd>:  arc sine function</li>
-<li> <kbd>atan(</kbd><em>x</em><kbd>)</kbd>:  arc tangent function</li>
-<li> <kbd>atan2(</kbd><em>y</em>,<em>x</em><kbd>)</kbd>:  arc tangent function of two variables</li>
-<li> <kbd>ceil(</kbd><em>x</em><kbd>)</kbd>: smallest integral value not less than argument</li>
-<li> <kbd>cos(</kbd><em>x</em><kbd>)</kbd>:  cosine function</li>
-<li> <kbd>debug(</kbd><em>x</em><kbd>)</kbd>:  print value for debugging</li>
-<li> <kbd>exp(</kbd><em>x</em><kbd>)</kbd>:  natural exponential function (<em>e<sup>x</sup></em>)</li>
-<li> <kbd>floor(</kbd><em>x</em><kbd>)</kbd>:  largest integral value not greater than argument</li>
-<li> <kbd>int(</kbd><em>x</em><kbd>)</kbd>:  greatest integer function (returns greatest integer less than or equal to <em>x</em>)</li>
-<li> <kbd>ln(</kbd><em>x</em><kbd>)</kbd>:  natural logarithm function</li>
-<li> <kbd>log(</kbd><em>x</em><kbd>)</kbd>:  logarithm base 10</li>
-<li> <kbd>max(</kbd><em>x</em>, <em>y</em><kbd>)</kbd>:  maximum of <em>x</em> and <em>y</em></li>
-<li> <kbd>min(</kbd><em>x</em>, <em>y</em><kbd>)</kbd>:  minimum of <em>x</em> and <em>y</em></li>
-<li> <kbd>mod(</kbd><em>x</em>, <em>y</em><kbd>)</kbd>:  floating-point remainder function</li>
-<li> <kbd>pow(</kbd><em>x</em>,<em>y</em><kbd>)</kbd>:  power function (<em>x<sup>y</sup></em>)</li>
-<li> <kbd>rand()</kbd>:  value uniformly distributed over the interval [0.0, 1.0) with a 2 to the 128th-1 period</li>
-<li> <kbd>sign(</kbd><em>x</em><kbd>)</kbd>:  returns 1 if <em>x</em> is less than 0 otherwise 1</li>
-<li> <kbd>sin(</kbd><em>x</em><kbd>)</kbd>:  sine function</li>
-<li> <kbd>sqrt(</kbd><em>x</em><kbd>)</kbd>:  square root function</li>
-<li> <kbd>tan(</kbd><em>x</em><kbd>)</kbd>:  tangent function</li></dd>
-<dd class="text-muted ms-3">The expression semantics include these rules:
+<div class="offcanvas offcanvas-end ms-topics" role="dialog" tabindex="-1" id="ms-topics" aria-labelledby="ms-topics-label">
+  <div class="offcanvas-header border-bottom">
+    <h2 class="offcanvas-title h5 m-0" id="ms-topics-label">Help topics</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <a class="list-group-item list-group-item-action d-block mb-2 px-3 py-2 rounded" href="Help.html">All topics</a>
+    <h2>Opening images</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Filename.html">Filename</a>
+<a class="list-group-item list-group-item-action" href="URL.html">URL</a>
+<a class="list-group-item list-group-item-action" href="Format.html">Format</a>
+<a class="list-group-item list-group-item-action" href="Size.html">Size</a>
+<a class="list-group-item list-group-item-action" href="Scene.html">Scene</a>
+<a class="list-group-item list-group-item-action" href="Meta.html">Meta</a>
+<a class="list-group-item list-group-item-action" href="Page.html">Page size</a>
+<a class="list-group-item list-group-item-action" href="Interlace.html">Interlace</a>
+</div>
+<h2>Editing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Resize.html">Resize</a>
+<a class="list-group-item list-group-item-action" href="Transform.html">Transform</a>
+<a class="list-group-item list-group-item-action" href="Draw.html">Draw</a>
+<a class="list-group-item list-group-item-action" href="Paint.html">Paint</a>
+<a class="list-group-item list-group-item-action" href="Annotate.html">Annotate</a>
+<a class="list-group-item list-group-item-action" href="Decorate.html">Decorate</a>
+<a class="list-group-item list-group-item-action" href="Composite.html">Composite</a>
+</div>
+<h2>Color &amp; effects</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Color.html">Colors</a>
+<a class="list-group-item list-group-item-action" href="Colormap.html">Colormap</a>
+<a class="list-group-item list-group-item-action" href="Channel.html">Channel</a>
+<a class="list-group-item list-group-item-action" href="Enhance.html">Enhance</a>
+<a class="list-group-item list-group-item-action" href="Effects.html">Effects</a>
+<a class="list-group-item list-group-item-action active" aria-current="page" href="FX.html">Special effects</a>
+<a class="list-group-item list-group-item-action" href="Fuzz.html">Fuzz</a>
+</div>
+<h2>Animation</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Delay.html">Delay</a>
+<a class="list-group-item list-group-item-action" href="Loop.html">Loop</a>
+</div>
+<h2>Saving &amp; sharing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Output.html">Output</a>
+<a class="list-group-item list-group-item-action" href="Quality.html">Quality</a>
+<a class="list-group-item list-group-item-action" href="Storage.html">Storage</a>
+<a class="list-group-item list-group-item-action" href="Compare.html">Compare</a>
+<a class="list-group-item list-group-item-action" href="Upload.html">Upload</a>
+</div>
+  </div>
+</div>
 
-<li>symbols are case insensitive</li>
-<li>only one ternary conditional (e.g. x ? y : z) per statement</li>
-<li>statements are assignments or the final expression to return</li>
-<li>an assignment starts a statement, it is not an operator</li>
-<li>assignments to built-ins do not throw errors and have no effect;  e.g. <kbd>r=3.0; r</kbd> returns the pixel red color value, not 3.0</li>
-</dd>
-<dt class="fw-bold mt-3"><b>Hald-Clut</b></dt>
-<dd class="text-muted ms-3">apply the clipboard image as a Hald color lookup table to the image.</dd>
-<dt class="fw-bold mt-3"><b>Implode</b></dt>
-<dd class="text-muted ms-3">implode/explode image pixels about the center. A positive
-parameter implodes while a negative parameter explodes the
-image.</dd>
-<dt class="fw-bold mt-3"><b>mosaic</b></dt>
-<dd class="text-muted ms-3">create an mosaic from an image sequence.</dd>
-<dt class="fw-bold mt-3"><b>Morph</b></dt>
-<dd class="text-muted ms-3">morphs an image sequence. Both the image pixels and size are
-linearly interpolated to give the appearance of a meta-morphosis
-from one image to the next. Specify the parameter as the number of
-in-between images to generate. If you have a single image in your
-sequence, the clipboard image is used as the morph anchor.</dd>
-<dt class="fw-bold mt-3"><b>Oil Paint</b></dt>
-<dd class="text-muted ms-3">simulate an oil painting. Each pixel is replaced by the most
-frequent color in a circular neighborhood whose width is specified
-as a radius. Good parameter values are odd numbers from 3 to 31</dd>
-<dt class="fw-bold mt-3"><b>Sepia Tone</b></dt>
-<dd class="text-muted ms-3">apply a special effect to the image, similar to the effect achieved in a photo darkroom by sepia toning.  Threshold ranges from 0 to MaxRGB and is a measure of the extent of the sepia toning.  A threshold of 80% is a good starting point for a reasonable tone.</dd>
-<dt class="fw-bold mt-3"><b>Shadow</b></dt>
-<dd class="text-muted ms-3">simulate an image shadow. Start with a parameter of 50x5+20+30.
-The first value is the percent opacity, the second is the blur sigma value,
-and the third and fourth value is the shadow offset relative to the original image</dd>
-<dt class="fw-bold mt-3"><b>Sketch</b></dt>
-<dd class="text-muted ms-3">simulate a pencil sketch.  Try a parameter of 0x20+135.</dd>
-<dt class="fw-bold mt-3"><b>Solarize</b></dt>
-<dd class="text-muted ms-3">negate all pixels above the threshold level. Specify the
-parameter as the percent threshold of the intensity (0 -
-99.9%).</dd>
-<dt class="fw-bold mt-3"><b>Sparse-Color</b></dt>
-<dd class="text-muted ms-3">given a set of coordinates, sparse-color interpolates the colors found at those coordinates, across the whole image, using various methods.</dd>
-<dt class="fw-bold mt-3"><b>Stegano</b></dt>
-<dd class="text-muted ms-3">hide the clipboard image within this image. The parameter is
-the offset within the image to begin any hiding.</dd>
-<dt class="fw-bold mt-3"><b>Stereo</b></dt>
-<dd class="text-muted ms-3">combine two image to create a stereo anaglyph. The left side of
-the stereo pair is saved as the red channel of the output image.
-The right sife is saved as the green channel. Red-blue stereo
-glasses are required to properly view the stereo image.</dd>
-<dt class="fw-bold mt-3"><b>Swirl</b></dt>
-<dd class="text-muted ms-3">swirl image pixels about the center. <i>Degrees</i> defines the
-tightness of the swirl.</dd>
-<dt class="fw-bold mt-3"><b>Tint</b></dt>
-<dd class="text-muted ms-3">tint the image with the fill color. Tint applies a color vector
-to each pixel in the image. The length of the vector is 0 for black
-and white and at its maximum for the midtones. The vector weighting
-function in between is f(x) = (1-(4.0*((x-0.5)*(x-0.5)))). The
-dynamic weighting can be controlled by a constant percentage
-(0..100) given as the parameter for tint (e.g. 50%). Usually
-de-saturating the image is what you want before tinting.</dd>
-<dt class="fw-bold mt-3"><b>Vignette</b></dt>
-<dd class="text-muted ms-3">soften the edges of the image in vignette style.  Start with a parameter of 0x20.
-The first value is the blur radius, the second is the blur sigma value,
-and the third and fourth value is the vignette offset relative to the original image</dd>
-<dt class="fw-bold mt-3"><b>Wave</b></dt>
-<dd class="text-muted ms-3">alter an image along a sine wave. Specify <i>amplitude</i> and
-<i>wavelength</i> as the parameter to effect the characteristics of
-the wave: 
-<pre>
-    <i>&lt;amplitude&gt;x&lt;wavelength&gt;</i>
-</pre></dd></dl></dd></dl>
-<p>See <a href="images/examples.jpg">examples</a> of select
-<b>Magick Studio</b> effects.</p>
-<hr class="my-4"/>
-</div></div></div></body>
+<main id="main" class="container py-4 py-lg-5">
+<div class="row justify-content-center"><div class="col-lg-10 col-xl-8">
+<nav aria-label="Breadcrumb"><ol class="breadcrumb small mb-3">
+  <li class="breadcrumb-item"><a href="Help.html">Help</a></li>
+  <li class="breadcrumb-item"><a href="Help.html#color-effects">Color &amp; effects</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Special effects</li>
+</ol></nav>
+<article class="ms-article shadow-sm">
+<header class="mb-4">
+  <div class="ms-eyebrow mb-1">Color &amp; effects</div>
+  <h1 class="mb-2">Special effects (FX)</h1>
+  <p class="lead text-body-secondary mb-0">Apply artistic effects, channel operations, color lookups and per-pixel math expressions.</p>
+</header>
+<nav class="ms-jump-wrap mb-4" aria-label="On this page"><div class="small fw-semibold text-body-secondary mb-2">On this page</div><div class="ms-jump"><a href="#fx-channel-fx">Channel FX</a><a href="#fx-charcoal">Charcoal</a><a href="#fx-clut">CLUT</a><a href="#fx-color-matrix">Color Matrix</a><a href="#fx-convolve">Convolve</a><a href="#fx-distort">Distort</a><a href="#fx-evaluate">Evaluate</a><a href="#fx-function">Function</a><a href="#fx-fx">Fx</a><a href="#fx-hald-clut">Hald CLUT</a><a href="#fx-implode">Implode</a><a href="#fx-mosaic">Mosaic</a><a href="#fx-morph">Morph</a><a href="#fx-oil-paint">Oil Paint</a><a href="#fx-sepia-tone">Sepia Tone</a><a href="#fx-shadow">Shadow</a><a href="#fx-sketch">Sketch</a><a href="#fx-solarize">Solarize</a><a href="#fx-sparse-color">Sparse Color</a><a href="#fx-stegano">Stegano</a><a href="#fx-stereo">Stereo</a><a href="#fx-swirl">Swirl</a><a href="#fx-tint">Tint</a><a href="#fx-vignette">Vignette</a><a href="#fx-wave">Wave</a></div></nav>
+<p>Choose one of these special effects:</p>
+<dl class="ms-options">
+<div id="fx-channel-fx"><dt>Channel FX</dt><dd>Exchange, extract or copy one or more image channels. The expression is one or more channels,
+by name or number (for example, <code>red</code> or <code>1</code>), joined by these operators:
+<div class="table-responsive mt-2"><table class="table table-sm align-middle"><thead><tr><th scope="col">Operator</th><th scope="col">Meaning</th><th scope="col">Example</th></tr></thead><tbody>
+<tr><td><code>&lt;=&gt;</code></td><td>Exchange two channels</td><td><code>red&lt;=&gt;blue</code></td></tr>
+<tr><td><code>=&gt;</code></td><td>Copy one channel to another</td><td><code>red=&gt;green</code></td></tr>
+<tr><td><code>=</code></td><td>Set a channel to a constant</td><td><code>red=50%</code></td></tr>
+<tr><td><code>,</code></td><td>Write a new image with channels in this order</td><td><code>red, green</code></td></tr>
+<tr><td><code>|</code></td><td>Replace a channel in the first image with a channel from the second</td><td><code>red | green</code></td></tr>
+<tr><td><code>;</code></td><td>Put each channel in its own image</td><td><code>red; green; blue</code></td></tr>
+</tbody></table></div>
+<p>For example, to create three grayscale images from the red, green and blue channels:</p><pre class="ms-code"><code>-channel-fx "red; green; blue"</code></pre><p>A channel list with no operator implies <code>;</code> (separate), so this is equivalent:</p><pre class="ms-code"><code>red; green; blue</code></pre></dd></div>
+<div id="fx-charcoal"><dt>Charcoal</dt><dd>Simulate a charcoal drawing. Good values are odd numbers from 3 to 31.</dd></div>
+<div id="fx-clut"><dt>CLUT</dt><dd>Use the clipboard image as a color lookup table.</dd></div>
+<div id="fx-color-matrix"><dt>Color Matrix</dt><dd>Apply a color matrix for saturation changes, hue rotation, luminance-to-alpha and other effects. Typically you use a 5&times;5 matrix for an RGBA image and a 6&times;6 matrix for CMYKA (or RGBA with offsets). The matrix is similar to those used by Adobe Flash, except offsets are in column 6 rather than 5 (to support CMYKA images) and are normalized (divide the Flash offset by 255). For example, to add contrast with offsets:<pre class="ms-code"><code>1.5 0.0 0.0 0.0, 0.0, -0.157
+0.0 1.5 0.0 0.0, 0.0, -0.157
+0.0 0.0 1.5 0.0, 0.0, -0.157
+0.0 0.0 0.0 1.0, 0.0,  0.0
+0.0 0.0 0.0 0.0, 1.0,  0.0
+0.0 0.0 0.0 0.0, 0.0,  1.0</code></pre></dd></div>
+<div id="fx-convolve"><dt>Convolve</dt><dd>Apply a convolution kernel. For a kernel of a given <var>order</var>, supply <var>order</var>&times;<var>order</var> values. For example, a 3&times;3 Gaussian kernel:<pre class="ms-code"><code>1, 2, 1, 2, 4, 2, 1, 2, 1</code></pre></dd></div>
+<div id="fx-distort"><dt>Distort</dt><dd>Distort the image as defined by source and destination quadrilaterals. The parameter is a list of coordinate pairs (for example, <code>x1,y1,u1,v1 x2,y2,u2,v2 &hellip;</code>).</dd></div>
+<div id="fx-evaluate"><dt>Evaluate</dt><dd>Apply an arithmetic, relational or logical operation to every pixel. The parameter is the value to use in the operation.</dd></div>
+<div id="fx-function"><dt>Function</dt><dd>Apply a function to the channel values. The parameter is the function name followed by its arguments (for example, <code>polynomial 4,-4,1</code>).</dd></div>
+<div id="fx-fx"><dt>Fx</dt><dd>Evaluate an expression for every pixel in the selected channel.
+<details class="mt-2">
+  <summary class="fw-semibold">Expression reference</summary>
+  <h2 id="operators" class="h6 mt-3">Operators</h2><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th scope="col" style="width:38%">Operator</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code class="text-nowrap"><var>x</var> ^ <var>y</var></code></td><td>Exponentiation (<var>x</var><sup><var>y</var></sup>)</td></tr>
+<tr><td><code class="text-nowrap">( &hellip; )</code></td><td>Grouping</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> * <var>y</var></code></td><td>Multiplication. The <code>*</code> is optional: <code>2u</code> and <code>2(x+y)</code> also work.</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> / <var>y</var></code></td><td>Division</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> % <var>y</var></code></td><td>Modulo</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> + <var>y</var></code></td><td>Addition</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> - <var>y</var></code></td><td>Subtraction</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &lt;&lt; <var>y</var></code></td><td>Left shift</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &gt;&gt; <var>y</var></code></td><td>Right shift</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &lt; <var>y</var></code></td><td>1.0 if <var>x</var> &lt; <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &lt;= <var>y</var></code></td><td>1.0 if <var>x</var> &le; <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &gt; <var>y</var></code></td><td>1.0 if <var>x</var> &gt; <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &gt;= <var>y</var></code></td><td>1.0 if <var>x</var> &ge; <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> == <var>y</var></code></td><td>1.0 if <var>x</var> equals <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> != <var>y</var></code></td><td>1.0 if <var>x</var> does not equal <var>y</var>, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &amp; <var>y</var></code></td><td>Bitwise AND</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> | <var>y</var></code></td><td>Bitwise OR</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> &amp;&amp; <var>y</var></code></td><td>Logical AND: 1.0 if both <var>x</var> and <var>y</var> are greater than 0, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> || <var>y</var></code></td><td>Logical OR: 1.0 if <var>x</var> or <var>y</var> (or both) is greater than 0, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap">~<var>x</var></code></td><td>Logical NOT: 1.0 if <var>x</var> is not greater than 0, otherwise 0.0</td></tr>
+<tr><td><code class="text-nowrap">+<var>x</var></code></td><td>Unary plus</td></tr>
+<tr><td><code class="text-nowrap">-<var>x</var></code></td><td>Unary minus</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> ? <var>y</var> : <var>z</var></code></td><td>Ternary conditional: <var>y</var> if <var>x</var> &gt; 0, otherwise <var>z</var>. Only one per statement.</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> = <var>y</var></code></td><td>Assignment</td></tr>
+<tr><td><code class="text-nowrap"><var>x</var> ; <var>y</var></code></td><td>Statement separator</td></tr></tbody></table></div>
+  <h2 id="constants-and-symbols" class="h6 mt-3">Constants and symbols</h2><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th scope="col" style="width:38%">Name</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code class="text-nowrap">pi</code></td><td>3.14159&hellip;</td></tr>
+<tr><td><code class="text-nowrap">e</code></td><td>2.71828&hellip;</td></tr>
+<tr><td><code class="text-nowrap">QuantumRange</code></td><td>Maximum pixel value (255 for Q8, 65535 for Q16)</td></tr>
+<tr><td><code class="text-nowrap">QuantumScale</code></td><td>1.0 / QuantumRange</td></tr>
+<tr><td><code class="text-nowrap">intensity</code></td><td>Pixel intensity</td></tr>
+<tr><td><code class="text-nowrap">hue</code></td><td>Pixel hue</td></tr>
+<tr><td><code class="text-nowrap">saturation</code></td><td>Pixel saturation</td></tr>
+<tr><td><code class="text-nowrap">luminosity</code></td><td>Pixel luminosity</td></tr>
+<tr><td><code class="text-nowrap">red, green, blue, &hellip;</code></td><td>Color names</td></tr>
+<tr><td><code class="text-nowrap">#ccc, #cbfed0, #b9e1cc00, &hellip;</code></td><td>Hex color values</td></tr>
+<tr><td><code class="text-nowrap">rgb(), rgba(), cmyk(), cmyka(), hsl(), hsla()</code></td><td>Color functions</td></tr>
+<tr><td><code class="text-nowrap">s, t, u, v, n, i, j, w, h, z, r, g, b, a, o, c, y, m, k</code></td><td>Symbols</td></tr></tbody></table></div>
+  <h2 id="functions" class="h6 mt-3">Functions</h2><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th scope="col" style="width:38%">Function</th><th scope="col">Meaning</th></tr></thead><tbody><tr><td><code class="text-nowrap">abs(<var>x</var>)</code></td><td>Absolute value</td></tr>
+<tr><td><code class="text-nowrap">acos(<var>x</var>)</code></td><td>Arc cosine</td></tr>
+<tr><td><code class="text-nowrap">alt(<var>x</var>)</code></td><td>Sign alternation: 1 if int(<var>x</var>) is even, &minus;1 if it is odd</td></tr>
+<tr><td><code class="text-nowrap">asin(<var>x</var>)</code></td><td>Arc sine</td></tr>
+<tr><td><code class="text-nowrap">atan(<var>x</var>)</code></td><td>Arc tangent</td></tr>
+<tr><td><code class="text-nowrap">atan2(<var>y</var>, <var>x</var>)</code></td><td>Arc tangent of <var>y</var>/<var>x</var></td></tr>
+<tr><td><code class="text-nowrap">ceil(<var>x</var>)</code></td><td>Smallest integer not less than <var>x</var></td></tr>
+<tr><td><code class="text-nowrap">cos(<var>x</var>)</code></td><td>Cosine</td></tr>
+<tr><td><code class="text-nowrap">debug(<var>x</var>)</code></td><td>Print the value for debugging</td></tr>
+<tr><td><code class="text-nowrap">exp(<var>x</var>)</code></td><td>Natural exponential (<var>e</var><sup><var>x</var></sup>)</td></tr>
+<tr><td><code class="text-nowrap">floor(<var>x</var>)</code></td><td>Largest integer not greater than <var>x</var></td></tr>
+<tr><td><code class="text-nowrap">int(<var>x</var>)</code></td><td>Greatest integer less than or equal to <var>x</var></td></tr>
+<tr><td><code class="text-nowrap">ln(<var>x</var>)</code></td><td>Natural logarithm</td></tr>
+<tr><td><code class="text-nowrap">log(<var>x</var>)</code></td><td>Base-10 logarithm</td></tr>
+<tr><td><code class="text-nowrap">max(<var>x</var>, <var>y</var>)</code></td><td>Larger of <var>x</var> and <var>y</var></td></tr>
+<tr><td><code class="text-nowrap">min(<var>x</var>, <var>y</var>)</code></td><td>Smaller of <var>x</var> and <var>y</var></td></tr>
+<tr><td><code class="text-nowrap">mod(<var>x</var>, <var>y</var>)</code></td><td>Floating-point remainder</td></tr>
+<tr><td><code class="text-nowrap">pow(<var>x</var>, <var>y</var>)</code></td><td>Power (<var>x</var><sup><var>y</var></sup>)</td></tr>
+<tr><td><code class="text-nowrap">rand()</code></td><td>Random value uniformly distributed over [0.0, 1.0), with a period of 2<sup>128</sup>&minus;1</td></tr>
+<tr><td><code class="text-nowrap">sign(<var>x</var>)</code></td><td>&minus;1 if <var>x</var> is less than 0, otherwise 1</td></tr>
+<tr><td><code class="text-nowrap">sin(<var>x</var>)</code></td><td>Sine</td></tr>
+<tr><td><code class="text-nowrap">sqrt(<var>x</var>)</code></td><td>Square root</td></tr>
+<tr><td><code class="text-nowrap">tan(<var>x</var>)</code></td><td>Tangent</td></tr></tbody></table></div>
+  <h2 id="rules" class="h6 mt-3">Rules</h2>
+  <ul>
+    <li>Symbols are case-insensitive.</li>
+    <li>Only one ternary conditional (<code>x ? y : z</code>) is allowed per statement.</li>
+    <li>Each statement is either an assignment or the final expression to return.</li>
+    <li>An assignment starts a statement; it is not an operator.</li>
+    <li>Assigning to a built-in symbol has no effect and raises no error. For example, <code>r=3.0; r</code> returns the pixel's red value, not 3.0.</li>
+  </ul>
+</details></dd></div>
+<div id="fx-hald-clut"><dt>Hald CLUT</dt><dd>Use the clipboard image as a Hald color lookup table.</dd></div>
+<div id="fx-implode"><dt>Implode</dt><dd>Pull pixels toward the center (positive values) or push them outward (negative values).</dd></div>
+<div id="fx-mosaic"><dt>Mosaic</dt><dd>Create a mosaic from an image sequence.</dd></div>
+<div id="fx-morph"><dt>Morph</dt><dd>Morph between the images in a sequence. Pixels and image size are interpolated to show a smooth transformation from one image to the next. The parameter is the number of in-between images to generate. If your sequence has only one image, the clipboard image is used as the morph target.</dd></div>
+<div id="fx-oil-paint"><dt>Oil Paint</dt><dd>Simulate an oil painting: each pixel is replaced by the most common color in a circular neighborhood of the given radius. Good values are odd numbers from 3 to 31.</dd></div>
+<div id="fx-sepia-tone"><dt>Sepia Tone</dt><dd>Simulate darkroom sepia toning. The threshold, from 0 to QuantumRange (or a percentage), sets the strength of the effect. <code>80%</code> is a good starting point.</dd></div>
+<div id="fx-shadow"><dt>Shadow</dt><dd>Add a drop shadow. Start with <code>50x5+20+30</code>: the opacity percentage, the blur sigma, then the X and Y offset of the shadow.</dd></div>
+<div id="fx-sketch"><dt>Sketch</dt><dd>Simulate a pencil sketch. Try a parameter of <code>0x20+135</code>.</dd></div>
+<div id="fx-solarize"><dt>Solarize</dt><dd>Invert all pixels above a threshold. The parameter is the threshold as a percentage of intensity (0&ndash;99.9%).</dd></div>
+<div id="fx-sparse-color"><dt>Sparse Color</dt><dd>Interpolate the colors at a set of coordinates across the whole image, using one of several methods.</dd></div>
+<div id="fx-stegano"><dt>Stegano</dt><dd>Hide the clipboard image inside this image. The parameter is the offset at which hiding begins.</dd></div>
+<div id="fx-stereo"><dt>Stereo</dt><dd>Combine two images into a stereo anaglyph. The left image becomes the red channel and the right image the green channel. View the result with red-blue stereo glasses.</dd></div>
+<div id="fx-swirl"><dt>Swirl</dt><dd>Swirl pixels around the center. The parameter, in <var>degrees</var>, sets how tight the swirl is.</dd></div>
+<div id="fx-tint"><dt>Tint</dt><dd>Tint the image with the fill color. The tint is strongest in the midtones and fades to none at pure black and white, following f(x) = 1 &minus; 4(x &minus; 0.5)<sup>2</sup>. Give the strength as a percentage (for example, <code>50%</code>). For best results, desaturate the image first.</dd></div>
+<div id="fx-vignette"><dt>Vignette</dt><dd>Soften the edges of the image into a vignette. Start with <code>0x20</code>: the blur radius and sigma, optionally followed by the X and Y offset.</dd></div>
+<div id="fx-wave"><dt>Wave</dt><dd>Ripple the image along a sine wave. Give the <var>amplitude</var> and <var>wavelength</var>:<pre class="ms-code ms-syntax"><code><var>amplitude</var>x<var>wavelength</var></code></pre></dd></div>
+</dl>
+<p>See <a href="images/examples.jpg">examples</a> of selected MagickStudio effects.</p>
+
+</article>
+<nav class="ms-pager row g-3 mt-2" aria-label="Previous and next topics"><div class="col-6"><a href="Effects.html" rel="prev"><small>&larr; Previous</small>Effects</a></div><div class="col-6 text-end"><a href="Fuzz.html" rel="next"><small>Next &rarr;</small>Fuzz</a></div></nav>
+</div></div>
+</main>
+
+<footer class="container pb-4 small text-body-secondary d-flex flex-wrap justify-content-between gap-2">
+  <span>MagickStudio is a web interface to <a href="https://imagemagick.org">ImageMagick</a>.</span>
+  <a href="./scripts/MagickStudio.cgi">Open MagickStudio &rarr;</a>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+<script src="assets/magickstudio.js"></script>
+</body>
 </html>

@@ -1,34 +1,124 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decorate · MagickStudio Help</title>
+<meta name="description" content="Add a border, a 3D frame, or a raised or sunken bevel around your image.">
+<meta name="color-scheme" content="light dark">
+<script>(function(){try{var t=localStorage.getItem('ms-theme');}catch(e){}if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-bs-theme',t);})();</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+<link rel="stylesheet" href="assets/magickstudio.css">
+</head>
+<body>
+<a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary btn-sm" style="z-index:2000" href="#main">Skip to content</a>
 
-<title>Decorate Image</title>
+<nav class="navbar ms-navbar border-bottom sticky-top" aria-label="Help navigation">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="Help.html">
+      <img src="images/magick.png" alt="" width="28" height="37" onerror="this.remove()">
+      <span>MagickStudio <span class="brand-sub">Help</span></span>
+    </a>
+    <div class="d-flex align-items-center gap-2">
+      <a class="btn btn-sm btn-outline-secondary d-none d-sm-inline-flex" href="./scripts/MagickStudio.cgi">Open MagickStudio</a>
+      <button id="ms-theme-toggle" class="btn btn-sm btn-outline-secondary" type="button" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme"><svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg><svg class="icon-sun d-none" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708"/></svg></button>
+      <button class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" type="button" data-bs-toggle="offcanvas" data-bs-target="#ms-topics" aria-controls="ms-topics"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/></svg><span>Topics</span></button>
+    </div>
+  </div>
+</nav>
 
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"/><meta content="width=device-width, initial-scale=1" name="viewport"/></head>
-<body class="bg-light text-dark"><div class="container my-5"><div class="row justify-content-center"><div class="col-lg-8">
-<div class="text-center"><img align="bottom" class="img-fluid rounded mb-4" height="160" src="images/magick.png" width="120"/></div>
-<hr class="my-4"/>
-<p>There are many types of decorations: a border, frame, a raised
-3D bevel, or a sunken 3D bevel. A border surrounds the image as a
-solid color, where frames have a 3D effect. A raised or sunken
-bevel is obtained by lightening or darkening the image edges to
-create a 3-D effect.</p>
-<p>There are two ways to effect the appearance of a decoration:
-geometry and color. The decoration geometry looks like this:</p>
-<pre class="text bg-white p-3 border rounded shadow-sm">
-  <i>&lt;width&gt;x&lt;height+&lt;outer bevel width&gt;+&lt;inner bevel width&gt;</i>
-</pre>
-<p>The inner and outer bevel is optional and is only useful for a
-decoration of type <em>frame</em>. Here is an example:</p>
-<pre class="text bg-white p-3 border rounded shadow-sm">
-  15x15+3+3
-</pre>
-<p>The color is specified by a color name (e.g. red, white, or
-blue) or by a hex value (e.g. #bfc0d1). However, this option only
-applies to the <em>border</em> or <em>frame</em> options.</p>
-<hr class="my-4"/>
+<div class="offcanvas offcanvas-end ms-topics" role="dialog" tabindex="-1" id="ms-topics" aria-labelledby="ms-topics-label">
+  <div class="offcanvas-header border-bottom">
+    <h2 class="offcanvas-title h5 m-0" id="ms-topics-label">Help topics</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <a class="list-group-item list-group-item-action d-block mb-2 px-3 py-2 rounded" href="Help.html">All topics</a>
+    <h2>Opening images</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Filename.html">Filename</a>
+<a class="list-group-item list-group-item-action" href="URL.html">URL</a>
+<a class="list-group-item list-group-item-action" href="Format.html">Format</a>
+<a class="list-group-item list-group-item-action" href="Size.html">Size</a>
+<a class="list-group-item list-group-item-action" href="Scene.html">Scene</a>
+<a class="list-group-item list-group-item-action" href="Meta.html">Meta</a>
+<a class="list-group-item list-group-item-action" href="Page.html">Page size</a>
+<a class="list-group-item list-group-item-action" href="Interlace.html">Interlace</a>
+</div>
+<h2>Editing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Resize.html">Resize</a>
+<a class="list-group-item list-group-item-action" href="Transform.html">Transform</a>
+<a class="list-group-item list-group-item-action" href="Draw.html">Draw</a>
+<a class="list-group-item list-group-item-action" href="Paint.html">Paint</a>
+<a class="list-group-item list-group-item-action" href="Annotate.html">Annotate</a>
+<a class="list-group-item list-group-item-action active" aria-current="page" href="Decorate.html">Decorate</a>
+<a class="list-group-item list-group-item-action" href="Composite.html">Composite</a>
+</div>
+<h2>Color &amp; effects</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Color.html">Colors</a>
+<a class="list-group-item list-group-item-action" href="Colormap.html">Colormap</a>
+<a class="list-group-item list-group-item-action" href="Channel.html">Channel</a>
+<a class="list-group-item list-group-item-action" href="Enhance.html">Enhance</a>
+<a class="list-group-item list-group-item-action" href="Effects.html">Effects</a>
+<a class="list-group-item list-group-item-action" href="FX.html">Special effects</a>
+<a class="list-group-item list-group-item-action" href="Fuzz.html">Fuzz</a>
+</div>
+<h2>Animation</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Delay.html">Delay</a>
+<a class="list-group-item list-group-item-action" href="Loop.html">Loop</a>
+</div>
+<h2>Saving &amp; sharing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Output.html">Output</a>
+<a class="list-group-item list-group-item-action" href="Quality.html">Quality</a>
+<a class="list-group-item list-group-item-action" href="Storage.html">Storage</a>
+<a class="list-group-item list-group-item-action" href="Compare.html">Compare</a>
+<a class="list-group-item list-group-item-action" href="Upload.html">Upload</a>
+</div>
+  </div>
+</div>
 
-</div></div></div></body>
+<main id="main" class="container py-4 py-lg-5">
+<div class="row justify-content-center"><div class="col-lg-10 col-xl-8">
+<nav aria-label="Breadcrumb"><ol class="breadcrumb small mb-3">
+  <li class="breadcrumb-item"><a href="Help.html">Help</a></li>
+  <li class="breadcrumb-item"><a href="Help.html#editing">Editing</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Decorate</li>
+</ol></nav>
+<article class="ms-article shadow-sm">
+<header class="mb-4">
+  <div class="ms-eyebrow mb-1">Editing</div>
+  <h1 class="mb-2">Decorate</h1>
+  <p class="lead text-body-secondary mb-0">Add a border, a 3D frame, or a raised or sunken bevel around your image.</p>
+</header>
+
+
+<p>Choose one of these decorations:</p>
+<ul>
+  <li><strong>Border</strong> &mdash; a solid band of color around the image.</li>
+  <li><strong>Frame</strong> &mdash; a border with a 3D effect.</li>
+  <li><strong>Raised</strong> or <strong>sunken</strong> bevel &mdash; lightens or darkens the image edges to look 3D.</li>
+</ul>
+
+<h2 id="geometry">Geometry</h2>
+<p>The decoration geometry has this format:</p>
+<pre class="ms-code ms-syntax"><code><var>width</var>x<var>height</var>+<var>outer bevel width</var>+<var>inner bevel width</var></code></pre>
+<p>The inner and outer bevel widths are optional and only apply to a <em>frame</em>. For example:</p>
+<pre class="ms-code"><code>15x15+3+3</code></pre>
+
+<h2 id="color">Color</h2>
+<p>Give the color by name (for example, <code>red</code>) or by hex value (for example, <code>#bfc0d1</code>);
+see <a href="Color.html">Colors</a>. Color only applies to <em>border</em> and <em>frame</em>.</p>
+
+</article>
+<nav class="ms-pager row g-3 mt-2" aria-label="Previous and next topics"><div class="col-6"><a href="Annotate.html" rel="prev"><small>&larr; Previous</small>Annotate</a></div><div class="col-6 text-end"><a href="Composite.html" rel="next"><small>Next &rarr;</small>Composite</a></div></nav>
+</div></div>
+</main>
+
+<footer class="container pb-4 small text-body-secondary d-flex flex-wrap justify-content-between gap-2">
+  <span>MagickStudio is a web interface to <a href="https://imagemagick.org">ImageMagick</a>.</span>
+  <a href="./scripts/MagickStudio.cgi">Open MagickStudio &rarr;</a>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+<script src="assets/magickstudio.js"></script>
+</body>
 </html>

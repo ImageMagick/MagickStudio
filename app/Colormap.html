@@ -1,71 +1,140 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="en" data-bs-theme="light">
 <head>
 <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colormap · MagickStudio Help</title>
+<meta name="description" content="Reduce the number of colors in your image and control how the palette is built.">
+<meta name="color-scheme" content="light dark">
+<script>(function(){try{var t=localStorage.getItem('ms-theme');}catch(e){}if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-bs-theme',t);})();</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+<link rel="stylesheet" href="assets/magickstudio.css">
+</head>
+<body>
+<a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary btn-sm" style="z-index:2000" href="#main">Skip to content</a>
 
-<title>Colormap Image</title>
+<nav class="navbar ms-navbar border-bottom sticky-top" aria-label="Help navigation">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="Help.html">
+      <img src="images/magick.png" alt="" width="28" height="37" onerror="this.remove()">
+      <span>MagickStudio <span class="brand-sub">Help</span></span>
+    </a>
+    <div class="d-flex align-items-center gap-2">
+      <a class="btn btn-sm btn-outline-secondary d-none d-sm-inline-flex" href="./scripts/MagickStudio.cgi">Open MagickStudio</a>
+      <button id="ms-theme-toggle" class="btn btn-sm btn-outline-secondary" type="button" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme"><svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg><svg class="icon-sun d-none" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708"/></svg></button>
+      <button class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" type="button" data-bs-toggle="offcanvas" data-bs-target="#ms-topics" aria-controls="ms-topics"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/></svg><span>Topics</span></button>
+    </div>
+  </div>
+</nav>
 
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"/><meta content="width=device-width, initial-scale=1" name="viewport"/></head>
-<body class="bg-light text-dark"><div class="container my-5"><div class="row justify-content-center"><div class="col-lg-8">
-<div class="text-center"><img align="bottom" class="img-fluid rounded mb-4" height="160" src="images/magick.png" width="120"/></div>
-<hr class="my-4"/>
-<p>First define the preferred number of colors in your image. The
-actual number of colors in the image may be less than your request,
-but never more. Note, this is a color reduction option. Images with
-less unique colors than specified with this option will have any
-duplicate or unused colors removed. Refer to
-<a href="https://imagemagick.org/quantize">Color Reduction Utilizing Adaptive Spatial Subdivision</a>
-for more details.</p>
-<p>You also have a choice of several options that affect your image
-colormap. Choose from these options:</p>
-<dl class="dl-modern">
-<dd class="text-muted ms-3">
-<dl>
-<dt class="fw-bold mt-3"><b>dither</b></dt>
-<dd class="text-muted ms-3">apply Floyd/Steinberg error diffusion to the image. The basic
-strategy of dithering is to trade intensity resolution for spatial
-resolution by averaging the intensities of several neighboring
-pixels. Images which suffer from severe contouring when reducing
-colors can be improved with this option.</dd>
-<dt class="fw-bold mt-3"><b>black &amp; white</b></dt>
-<dd class="text-muted ms-3">transform the image to black and white.</dd>
-<dt class="fw-bold mt-3"><b>global colormap</b></dt>
-<dd class="text-muted ms-3">create a single colormap for a sequence of images.</dd>
-<dt class="fw-bold mt-3"><b>netscape color cube</b></dt>
-<dd class="text-muted ms-3">map image to web safe colors.</dd>
-<dt class="fw-bold mt-3"><b>map to clipboard</b></dt>
-<dd class="text-muted ms-3">map image to clipboard colors.</dd>
-<dt class="fw-bold mt-3"><b>gray image</b></dt>
-<dd class="text-muted ms-3">transform the image to gray colors.</dd>
-<dt class="fw-bold mt-3"><b>ordered dither</b></dt>
-<dd class="text-muted ms-3">ordered dither.  The parameter should be one of
-<pre>
-  threshold        Threshold Non-Dither
-  checks           Checkerboard Dither
-  o2x2             Ordered 2x2 Diffused Pixel
-  o3x3             Ordered 4x4 Diffused Pixel
-  o4x4             Ordered 4x4 Diffused Pixel
-  o8x8             Ordered 8x8 Diffused Pixel
-  h4x4a            Halftone 4x4 (angled)
-  h6x6a            Halftone 6x6 (angled)
-  h8x8a            Halftone 8x8 (angled)
-  h4x4o            Halftone 4x4 (othogonal)
-  h6x6o            Halftone 6x6 (othogonal)
-  h8x8o            Halftone 8x8 (othogonal)
-  h16x16o          Halftone 16x16 (othogonal)
-  hlines6x4        Horizontal Lines 6x4
-</pre></dd>
-<dt class="fw-bold mt-3"><b>segment</b></dt>
-<dd class="text-muted ms-3">segment an image by analyzing the histograms of the color
-components and identifying units that are homogeneous with the
-fuzzy c-means technique.</dd>
-<dt class="fw-bold mt-3"><b>preserve transparent pixels</b></dt>
-<dd class="text-muted ms-3">by default color reduction does not preserve and transparent
-pixels in your image. Choose this option to reduce the number of
-colors in your image <em>while</em> preserving any transparent
-pixels.</dd></dl></dd></dl>
-<hr class="my-4"/>
+<div class="offcanvas offcanvas-end ms-topics" role="dialog" tabindex="-1" id="ms-topics" aria-labelledby="ms-topics-label">
+  <div class="offcanvas-header border-bottom">
+    <h2 class="offcanvas-title h5 m-0" id="ms-topics-label">Help topics</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <a class="list-group-item list-group-item-action d-block mb-2 px-3 py-2 rounded" href="Help.html">All topics</a>
+    <h2>Opening images</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Filename.html">Filename</a>
+<a class="list-group-item list-group-item-action" href="URL.html">URL</a>
+<a class="list-group-item list-group-item-action" href="Format.html">Format</a>
+<a class="list-group-item list-group-item-action" href="Size.html">Size</a>
+<a class="list-group-item list-group-item-action" href="Scene.html">Scene</a>
+<a class="list-group-item list-group-item-action" href="Meta.html">Meta</a>
+<a class="list-group-item list-group-item-action" href="Page.html">Page size</a>
+<a class="list-group-item list-group-item-action" href="Interlace.html">Interlace</a>
+</div>
+<h2>Editing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Resize.html">Resize</a>
+<a class="list-group-item list-group-item-action" href="Transform.html">Transform</a>
+<a class="list-group-item list-group-item-action" href="Draw.html">Draw</a>
+<a class="list-group-item list-group-item-action" href="Paint.html">Paint</a>
+<a class="list-group-item list-group-item-action" href="Annotate.html">Annotate</a>
+<a class="list-group-item list-group-item-action" href="Decorate.html">Decorate</a>
+<a class="list-group-item list-group-item-action" href="Composite.html">Composite</a>
+</div>
+<h2>Color &amp; effects</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Color.html">Colors</a>
+<a class="list-group-item list-group-item-action active" aria-current="page" href="Colormap.html">Colormap</a>
+<a class="list-group-item list-group-item-action" href="Channel.html">Channel</a>
+<a class="list-group-item list-group-item-action" href="Enhance.html">Enhance</a>
+<a class="list-group-item list-group-item-action" href="Effects.html">Effects</a>
+<a class="list-group-item list-group-item-action" href="FX.html">Special effects</a>
+<a class="list-group-item list-group-item-action" href="Fuzz.html">Fuzz</a>
+</div>
+<h2>Animation</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Delay.html">Delay</a>
+<a class="list-group-item list-group-item-action" href="Loop.html">Loop</a>
+</div>
+<h2>Saving &amp; sharing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Output.html">Output</a>
+<a class="list-group-item list-group-item-action" href="Quality.html">Quality</a>
+<a class="list-group-item list-group-item-action" href="Storage.html">Storage</a>
+<a class="list-group-item list-group-item-action" href="Compare.html">Compare</a>
+<a class="list-group-item list-group-item-action" href="Upload.html">Upload</a>
+</div>
+  </div>
+</div>
 
-</div></div></div></body>
+<main id="main" class="container py-4 py-lg-5">
+<div class="row justify-content-center"><div class="col-lg-10 col-xl-8">
+<nav aria-label="Breadcrumb"><ol class="breadcrumb small mb-3">
+  <li class="breadcrumb-item"><a href="Help.html">Help</a></li>
+  <li class="breadcrumb-item"><a href="Help.html#color-effects">Color &amp; effects</a></li>
+  <li class="breadcrumb-item active" aria-current="page">Colormap</li>
+</ol></nav>
+<article class="ms-article shadow-sm">
+<header class="mb-4">
+  <div class="ms-eyebrow mb-1">Color &amp; effects</div>
+  <h1 class="mb-2">Colormap</h1>
+  <p class="lead text-body-secondary mb-0">Reduce the number of colors in your image and control how the palette is built.</p>
+</header>
+<nav class="ms-jump-wrap mb-4" aria-label="On this page"><div class="small fw-semibold text-body-secondary mb-2">On this page</div><div class="ms-jump"><a href="#cm-dither">Dither</a><a href="#cm-black-amp-white">Black &amp;amp; white</a><a href="#cm-global-colormap">Global colormap</a><a href="#cm-netscape-color-cube">Netscape color cube</a><a href="#cm-map-to-clipboard">Map to clipboard</a><a href="#cm-gray-image">Gray image</a><a href="#cm-ordered-dither">Ordered dither</a><a href="#cm-segment">Segment</a><a href="#cm-preserve-transparent-pixels">Preserve transparent pixels</a></div></nav>
+
+<p>First, enter the number of colors you want. The image will end up with that many colors or fewer, never
+more. This is a color-reduction option: if your image already has fewer colors than you specify, any duplicate
+or unused colors are removed. See
+<a href="https://imagemagick.org/script/quantize.php">Color Reduction Utilizing Adaptive Spatial Subdivision</a> for details.</p>
+
+<h2 id="colormap-options">Colormap options</h2>
+<dl class="ms-options">
+<div id="cm-dither"><dt>Dither</dt><dd>Apply Floyd&ndash;Steinberg error diffusion. Dithering trades intensity resolution for spatial resolution by averaging neighboring pixels, which reduces the banding (contouring) that color reduction can cause.</dd></div>
+<div id="cm-black-amp-white"><dt>Black &amp; white</dt><dd>Convert the image to black and white.</dd></div>
+<div id="cm-global-colormap"><dt>Global colormap</dt><dd>Create a single shared colormap for a sequence of images.</dd></div>
+<div id="cm-netscape-color-cube"><dt>Netscape color cube</dt><dd>Map the image to the web-safe color palette.</dd></div>
+<div id="cm-map-to-clipboard"><dt>Map to clipboard</dt><dd>Map the image to the colors of the clipboard image.</dd></div>
+<div id="cm-gray-image"><dt>Gray image</dt><dd>Convert the image to grayscale.</dd></div>
+<div id="cm-ordered-dither"><dt>Ordered dither</dt><dd>Apply an ordered dither. Use one of these parameters:<div class="table-responsive mt-2"><table class="table table-sm mb-0"><thead><tr><th scope="col">Parameter</th><th scope="col">Pattern</th></tr></thead><tbody>
+<tr><td><code>threshold</code></td><td>Threshold (no dither)</td></tr>
+<tr><td><code>checks</code></td><td>Checkerboard dither</td></tr>
+<tr><td><code>o2x2</code></td><td>Ordered 2&times;2 diffused pixel</td></tr>
+<tr><td><code>o3x3</code></td><td>Ordered 3&times;3 diffused pixel</td></tr>
+<tr><td><code>o4x4</code></td><td>Ordered 4&times;4 diffused pixel</td></tr>
+<tr><td><code>o8x8</code></td><td>Ordered 8&times;8 diffused pixel</td></tr>
+<tr><td><code>h4x4a</code></td><td>Halftone 4&times;4 (angled)</td></tr>
+<tr><td><code>h6x6a</code></td><td>Halftone 6&times;6 (angled)</td></tr>
+<tr><td><code>h8x8a</code></td><td>Halftone 8&times;8 (angled)</td></tr>
+<tr><td><code>h4x4o</code></td><td>Halftone 4&times;4 (orthogonal)</td></tr>
+<tr><td><code>h6x6o</code></td><td>Halftone 6&times;6 (orthogonal)</td></tr>
+<tr><td><code>h8x8o</code></td><td>Halftone 8&times;8 (orthogonal)</td></tr>
+<tr><td><code>h16x16o</code></td><td>Halftone 16&times;16 (orthogonal)</td></tr>
+<tr><td><code>hlines6x4</code></td><td>Horizontal lines 6&times;4</td></tr>
+</tbody></table></div></dd></div>
+<div id="cm-segment"><dt>Segment</dt><dd>Segment the image by analyzing the histograms of the color components and finding regions that are homogeneous, using the fuzzy c-means technique.</dd></div>
+<div id="cm-preserve-transparent-pixels"><dt>Preserve transparent pixels</dt><dd>By default, color reduction doesn't preserve transparent pixels. Choose this option to reduce the number of colors <em>while</em> keeping any transparent pixels.</dd></div>
+</dl>
+
+</article>
+<nav class="ms-pager row g-3 mt-2" aria-label="Previous and next topics"><div class="col-6"><a href="Color.html" rel="prev"><small>&larr; Previous</small>Colors</a></div><div class="col-6 text-end"><a href="Channel.html" rel="next"><small>Next &rarr;</small>Channel</a></div></nav>
+</div></div>
+</main>
+
+<footer class="container pb-4 small text-body-secondary d-flex flex-wrap justify-content-between gap-2">
+  <span>MagickStudio is a web interface to <a href="https://imagemagick.org">ImageMagick</a>.</span>
+  <a href="./scripts/MagickStudio.cgi">Open MagickStudio &rarr;</a>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+<script src="assets/magickstudio.js"></script>
+</body>
 </html>

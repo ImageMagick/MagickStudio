@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagickStudio Help</title>
+<meta name="description" content="Help topics for MagickStudio, the web interface to ImageMagick.">
+<meta name="color-scheme" content="light dark">
+<script>(function(){try{var t=localStorage.getItem('ms-theme');}catch(e){}if(t!=='light'&&t!=='dark'){t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.setAttribute('data-bs-theme',t);})();</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX" crossorigin="anonymous">
+<link rel="stylesheet" href="assets/magickstudio.css">
+</head>
+<body>
+<a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-primary btn-sm" style="z-index:2000" href="#main">Skip to content</a>
+
+<nav class="navbar ms-navbar border-bottom sticky-top" aria-label="Help navigation">
+  <div class="container">
+    <a class="navbar-brand d-flex align-items-center gap-2 fw-semibold" href="Help.html">
+      <img src="images/magick.png" alt="" width="28" height="37" onerror="this.remove()">
+      <span>MagickStudio <span class="brand-sub">Help</span></span>
+    </a>
+    <div class="d-flex align-items-center gap-2">
+      <a class="btn btn-sm btn-outline-secondary d-none d-sm-inline-flex" href="./scripts/MagickStudio.cgi">Open MagickStudio</a>
+      <button id="ms-theme-toggle" class="btn btn-sm btn-outline-secondary" type="button" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme"><svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278"/></svg><svg class="icon-sun d-none" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M8 0a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 0m0 13a.5.5 0 0 1 .5.5v2a.5.5 0 0 1-1 0v-2A.5.5 0 0 1 8 13m8-5a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2a.5.5 0 0 1 .5.5M3 8a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1 0-1h2A.5.5 0 0 1 3 8m10.657-5.657a.5.5 0 0 1 0 .707l-1.414 1.415a.5.5 0 1 1-.707-.708l1.414-1.414a.5.5 0 0 1 .707 0m-9.193 9.193a.5.5 0 0 1 0 .707L3.05 13.657a.5.5 0 0 1-.707-.707l1.414-1.414a.5.5 0 0 1 .707 0m9.193 2.121a.5.5 0 0 1-.707 0l-1.414-1.414a.5.5 0 0 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .707M4.464 4.465a.5.5 0 0 1-.707 0L2.343 3.05a.5.5 0 1 1 .707-.707l1.414 1.414a.5.5 0 0 1 0 .708"/></svg></button>
+      <button class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1" type="button" data-bs-toggle="offcanvas" data-bs-target="#ms-topics" aria-controls="ms-topics"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/></svg><span>Topics</span></button>
+    </div>
+  </div>
+</nav>
+
+<div class="offcanvas offcanvas-end ms-topics" role="dialog" tabindex="-1" id="ms-topics" aria-labelledby="ms-topics-label">
+  <div class="offcanvas-header border-bottom">
+    <h2 class="offcanvas-title h5 m-0" id="ms-topics-label">Help topics</h2>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+  </div>
+  <div class="offcanvas-body">
+    <a class="list-group-item list-group-item-action d-block mb-2 px-3 py-2 rounded active" href="Help.html">All topics</a>
+    <h2>Opening images</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Filename.html">Filename</a>
+<a class="list-group-item list-group-item-action" href="URL.html">URL</a>
+<a class="list-group-item list-group-item-action" href="Format.html">Format</a>
+<a class="list-group-item list-group-item-action" href="Size.html">Size</a>
+<a class="list-group-item list-group-item-action" href="Scene.html">Scene</a>
+<a class="list-group-item list-group-item-action" href="Meta.html">Meta</a>
+<a class="list-group-item list-group-item-action" href="Page.html">Page size</a>
+<a class="list-group-item list-group-item-action" href="Interlace.html">Interlace</a>
+</div>
+<h2>Editing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Resize.html">Resize</a>
+<a class="list-group-item list-group-item-action" href="Transform.html">Transform</a>
+<a class="list-group-item list-group-item-action" href="Draw.html">Draw</a>
+<a class="list-group-item list-group-item-action" href="Paint.html">Paint</a>
+<a class="list-group-item list-group-item-action" href="Annotate.html">Annotate</a>
+<a class="list-group-item list-group-item-action" href="Decorate.html">Decorate</a>
+<a class="list-group-item list-group-item-action" href="Composite.html">Composite</a>
+</div>
+<h2>Color &amp; effects</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Color.html">Colors</a>
+<a class="list-group-item list-group-item-action" href="Colormap.html">Colormap</a>
+<a class="list-group-item list-group-item-action" href="Channel.html">Channel</a>
+<a class="list-group-item list-group-item-action" href="Enhance.html">Enhance</a>
+<a class="list-group-item list-group-item-action" href="Effects.html">Effects</a>
+<a class="list-group-item list-group-item-action" href="FX.html">Special effects</a>
+<a class="list-group-item list-group-item-action" href="Fuzz.html">Fuzz</a>
+</div>
+<h2>Animation</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Delay.html">Delay</a>
+<a class="list-group-item list-group-item-action" href="Loop.html">Loop</a>
+</div>
+<h2>Saving &amp; sharing</h2><div class="list-group">
+<a class="list-group-item list-group-item-action" href="Output.html">Output</a>
+<a class="list-group-item list-group-item-action" href="Quality.html">Quality</a>
+<a class="list-group-item list-group-item-action" href="Storage.html">Storage</a>
+<a class="list-group-item list-group-item-action" href="Compare.html">Compare</a>
+<a class="list-group-item list-group-item-action" href="Upload.html">Upload</a>
+</div>
+  </div>
+</div>
+
+<main id="main" class="container py-4 py-lg-5">
+<header class="text-center mb-5">
+  <img src="images/magick.png" alt="" width="72" height="96" class="mb-3" onerror="this.remove()">
+  <h1 class="fw-bold">MagickStudio Help</h1>
+  <p class="lead text-body-secondary mx-auto" style="max-width: 36rem">Guides to every MagickStudio option, from opening an image to saving the result.</p>
+  <a class="btn btn-primary" href="./scripts/MagickStudio.cgi">Open MagickStudio</a>
+</header>
+<div class="row g-4 ms-hub">
+<div class="col-md-6 col-xl-4"><section class="card h-100 shadow-sm" id="opening-images" aria-labelledby="opening-images-h">
+  <div class="card-body">
+    <h2 class="h5 card-title" id="opening-images-h">Opening images</h2>
+    <p class="small text-body-secondary">Load files, URLs and generated images.</p>
+    <ul class="list-unstyled mb-0"><li class="mb-2"><a href="Filename.html" class="fw-medium">Filename</a><div class="small text-body-secondary">Choose an image file from your computer to open in MagickStudio.</div></li><li class="mb-2"><a href="URL.html" class="fw-medium">URL</a><div class="small text-body-secondary">Load one or more images directly from a web address instead of uploading a file.</div></li><li class="mb-2"><a href="Format.html" class="fw-medium">Format</a><div class="small text-body-secondary">Set the image format explicitly when MagickStudio can't detect it, or create images from built-in generators.</div></li><li class="mb-2"><a href="Size.html" class="fw-medium">Size</a><div class="small text-body-secondary">Give the dimensions of raw images, or pick a resolution layer in Photo CD, JBIG and JPEG files.</div></li><li class="mb-2"><a href="Scene.html" class="fw-medium">Scene</a><div class="small text-body-secondary">Select specific frames or layers from a multi-image file.</div></li><li class="mb-2"><a href="Meta.html" class="fw-medium">Meta</a><div class="small text-body-secondary">Supply the extra input that generated image formats need, such as a color range or label text.</div></li><li class="mb-2"><a href="Page.html" class="fw-medium">Page size</a><div class="small text-body-secondary">Set the page dimensions for PostScript and text output, or position a GIF image on its canvas.</div></li><li class="mb-2"><a href="Interlace.html" class="fw-medium">Interlace</a><div class="small text-body-secondary">Choose how pixel data is ordered in raw image files, or make interlaced GIFs and progressive JPEGs.</div></li></ul>
+  </div></section></div>
+<div class="col-md-6 col-xl-4"><section class="card h-100 shadow-sm" id="editing" aria-labelledby="editing-h">
+  <div class="card-body">
+    <h2 class="h5 card-title" id="editing-h">Editing</h2>
+    <p class="small text-body-secondary">Resize, reshape, draw on and combine images.</p>
+    <ul class="list-unstyled mb-0"><li class="mb-2"><a href="Resize.html" class="fw-medium">Resize</a><div class="small text-body-secondary">Change the size of your image by pixels or percentage, with a choice of resizing algorithms.</div></li><li class="mb-2"><a href="Transform.html" class="fw-medium">Transform</a><div class="small text-body-secondary">Crop, rotate, flip, shear and otherwise reshape your image.</div></li><li class="mb-2"><a href="Draw.html" class="fw-medium">Draw</a><div class="small text-body-secondary">Draw lines, shapes and paths on your image.</div></li><li class="mb-2"><a href="Paint.html" class="fw-medium">Paint</a><div class="small text-body-secondary">Inspect pixel colors, recolor areas, or make pixels transparent by clicking on your image.</div></li><li class="mb-2"><a href="Annotate.html" class="fw-medium">Annotate</a><div class="small text-body-secondary">Add text to your image, including automatic details such as the filename and dimensions.</div></li><li class="mb-2"><a href="Decorate.html" class="fw-medium">Decorate</a><div class="small text-body-secondary">Add a border, a 3D frame, or a raised or sunken bevel around your image.</div></li><li class="mb-2"><a href="Composite.html" class="fw-medium">Composite</a><div class="small text-body-secondary">Combine another image with yours, choosing where it goes and how the pixels blend.</div></li></ul>
+  </div></section></div>
+<div class="col-md-6 col-xl-4"><section class="card h-100 shadow-sm" id="color-effects" aria-labelledby="color-effects-h">
+  <div class="card-body">
+    <h2 class="h5 card-title" id="color-effects-h">Color &amp; effects</h2>
+    <p class="small text-body-secondary">Adjust colors and apply filters.</p>
+    <ul class="list-unstyled mb-0"><li class="mb-2"><a href="Color.html" class="fw-medium">Colors</a><div class="small text-body-secondary">Specify colors by name, hex value, or as RGB, HSL or CMYK values, with transparency.</div></li><li class="mb-2"><a href="Colormap.html" class="fw-medium">Colormap</a><div class="small text-body-secondary">Reduce the number of colors in your image and control how the palette is built.</div></li><li class="mb-2"><a href="Channel.html" class="fw-medium">Channel</a><div class="small text-body-secondary">Extract a single color or alpha channel from your image.</div></li><li class="mb-2"><a href="Enhance.html" class="fw-medium">Enhance</a><div class="small text-body-secondary">Improve brightness, contrast and color balance.</div></li><li class="mb-2"><a href="Effects.html" class="fw-medium">Effects</a><div class="small text-body-secondary">Blur, sharpen, denoise and stylize your image.</div></li><li class="mb-2"><a href="FX.html" class="fw-medium">Special effects</a><div class="small text-body-secondary">Apply artistic effects, channel operations, color lookups and per-pixel math expressions.</div></li><li class="mb-2"><a href="Fuzz.html" class="fw-medium">Fuzz</a><div class="small text-body-secondary">Match colors that are close to, but not exactly, a target color.</div></li></ul>
+  </div></section></div>
+<div class="col-md-6 col-xl-4"><section class="card h-100 shadow-sm" id="animation" aria-labelledby="animation-h">
+  <div class="card-body">
+    <h2 class="h5 card-title" id="animation-h">Animation</h2>
+    <p class="small text-body-secondary">Control GIF timing and looping.</p>
+    <ul class="list-unstyled mb-0"><li class="mb-2"><a href="Delay.html" class="fw-medium">Delay</a><div class="small text-body-secondary">Set how long each frame of a GIF animation is shown.</div></li><li class="mb-2"><a href="Loop.html" class="fw-medium">Loop</a><div class="small text-body-secondary">Set how many times a GIF animation repeats.</div></li></ul>
+  </div></section></div>
+<div class="col-md-6 col-xl-4"><section class="card h-100 shadow-sm" id="saving-sharing" aria-labelledby="saving-sharing-h">
+  <div class="card-body">
+    <h2 class="h5 card-title" id="saving-sharing-h">Saving &amp; sharing</h2>
+    <p class="small text-body-secondary">Convert, compress, compare and upload.</p>
+    <ul class="list-unstyled mb-0"><li class="mb-2"><a href="Output.html" class="fw-medium">Output</a><div class="small text-body-secondary">Convert your image to another format and download it.</div></li><li class="mb-2"><a href="Quality.html" class="fw-medium">Quality</a><div class="small text-body-secondary">Set the compression quality for JPEG, PNG and MIFF images.</div></li><li class="mb-2"><a href="Storage.html" class="fw-medium">Storage</a><div class="small text-body-secondary">Choose how the images in a sequence are saved: together, separately, tiled, appended and more.</div></li><li class="mb-2"><a href="Compare.html" class="fw-medium">Compare</a><div class="small text-body-secondary">Measure and visualize the differences between an image and its reconstruction.</div></li><li class="mb-2"><a href="Upload.html" class="fw-medium">Upload</a><div class="small text-body-secondary">Copy your finished image to your own server over FTP.</div></li></ul>
+  </div></section></div>
+</div>
+</main>
+
+<footer class="container pb-4 small text-body-secondary d-flex flex-wrap justify-content-between gap-2">
+  <span>MagickStudio is a web interface to <a href="https://imagemagick.org">ImageMagick</a>.</span>
+  <a href="./scripts/MagickStudio.cgi">Open MagickStudio &rarr;</a>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js" integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu" crossorigin="anonymous"></script>
+<script src="assets/magickstudio.js"></script>
+</body>
+</html>

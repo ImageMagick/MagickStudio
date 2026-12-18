@@ -4805,15 +4805,15 @@ XXX
       <a href="$NavURL;ToolType=Comment" class="text-decoration-none">Feedback</a>
       <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
 XXX
+  $feedback='';  # don't allow feedback other than Github discussion forum
   print <<XXX;
   <footer class="mt-5 py-4 border-top bg-body-tertiary">
   <div class="container-xl text-center">
     <div class="d-flex flex-wrap justify-content-center align-items-center gap-3 mb-2 small">
-      <a href="#top" onclick="window.scrollTo({top: 0, behavior: 'smooth'}); return false;" class="text-decoration-none">Back to top</a>
       <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
       <a href="https://imagemagick.org/" target="_blank" rel="noopener" class="text-decoration-none">Documentation</a>
       <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
-      <a href="https://github.com/ImageMagick/ImageMagick/discussions" target="_blank" rel="noopener" class="text-decoration-none">Community</a>
+      <a href="https://github.com/ImageMagick/MagickStudio/discussions" target="_blank" rel="noopener" class="text-decoration-none">Community</a>
       <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
 $feedback      <span class="text-body-secondary d-inline-flex align-items-center gap-2" title="Server load: $load_average">
         <span class="ms-dot bg-$status_class" aria-hidden="true"></span>

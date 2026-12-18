@@ -84,6 +84,7 @@ use MagickStudio;
 my($action, $fetch_count, %Functions, $header, $length, $prefix, $q,
    $request_count, %seen, $timer);
 my $LastExpireSweep=0;  # time of the last expiry sweep (throttled to once a minute)
+my $NavURL='';  # escaped URL of the current image, set by Header() for Trailer()
 
 our($AllowPrivateURLs, $ContactInfo, $Debug, $DefaultFont, $DocumentDirectory,
     $DocumentRoot, $ExampleImage, $ExpireCache, $ExpireStampFile,
@@ -192,6 +193,258 @@ sub EscapeHTML
   $text=~s/"/&quot;/g;
   $text=~s/'/&#39;/g;
   return($text);
+}
+
+###############################################################################
+#  Interface helpers: buttons, color fields, option grids, parameter hints.   #
+###############################################################################
+
+#
+# Button labels.  A button still submits the action name the request loop
+# dispatches on; only the text a visitor reads is friendlier.
+#
+my %ActionLabels=
+(
+  'annotate'=>'Annotate',
+  'compare'=>'Compare',
+  'composite'=>'Composite',
+  'decorate'=>'Decorate',
+  'draw'=>'Draw',
+  'effect'=>'Apply Effect',
+  'enhance'=>'Enhance',
+  'output'=>'Convert',
+  'quantize'=>'Apply Colormap',
+  'resize'=>'Resize',
+  'send'=>'Send Feedback',
+  'transform'=>'Transform',
+  'upload'=>'Upload to FTP Server',
+  'view'=>'View Image'
+);
+
+#
+# Option names that read better with their own capitalization.
+#
+my %ChoiceLabels=
+(
+  'channel F(x)'=>'Channel F(x)',
+  'clahe'=>'CLAHE',
+  'clipboard as CLUT'=>'Clipboard as CLUT',
+  'clut'=>'CLUT',
+  'forward Fourier transform'=>'Forward Fourier transform',
+  'hald-clut'=>'Hald CLUT',
+  'inverse Fourier transform'=>'Inverse Fourier transform'
+);
+
+#
+# What the free-form parameter means for each option, and a value to try.
+#
+my %EffectHints=
+(
+  'adaptive blur *'=>['Radius x sigma.','0x2'],
+  'adaptive sharpen *'=>['Radius x sigma.','0x2'],
+  'adaptive threshold *'=>['Width x height of the local neighborhood.','15x15'],
+  'bilateral blur *'=>['Width x height of the neighborhood.','8x8'],
+  'black threshold *'=>['Pixels darker than this threshold become black.','20%'],
+  'blur *'=>['Radius x sigma. A radius of 0 picks one to suit the sigma.','0x2'],
+  'canny edge *'=>['Radius x sigma + lower% + upper%.','0x1+10%+30%'],
+  'edge detect *'=>['Radius in pixels.','1'],
+  'emboss *'=>['Radius x sigma.','0x1'],
+  'gaussian blur *'=>['Radius x sigma.','0x2'],
+  'gray shade *'=>['Light source azimuth x elevation, in degrees.','30x30'],
+  'guided filter *'=>['Radius x epsilon, optionally x subsampling. Larger epsilon smooths more.','8x0.01'],
+  'hough line *'=>['Width x height + threshold.','9x9+40'],
+  'kuwahara *'=>['Radius in pixels.','2'],
+  'mean shift *'=>['Width x height + color distance.','7x7+10%'],
+  'median filter *'=>['Width x height of the neighborhood.','3x3'],
+  'mode *'=>['Width x height of the neighborhood.','3x3'],
+  'motion blur *'=>['Radius x sigma + angle in degrees.','0x8+45'],
+  'reduce noise *'=>['Width x height of the neighborhood.','3x3'],
+  'rotational blur *'=>['Angle in degrees.','10'],
+  'selective blur *'=>['Radius x sigma + contrast threshold.','0x4+10%'],
+  'shade *'=>['Light source azimuth x elevation, in degrees.','30x30'],
+  'sharpen *'=>['Radius x sigma.','0x1'],
+  'spread *'=>['Distance in pixels.','3'],
+  'threshold *'=>['Pixels brighter than this threshold become white, the rest black.','50%'],
+  'unsharp mask *'=>['Radius x sigma + gain + threshold.','0x1+1.0+0.05'],
+  'white threshold *'=>['Pixels brighter than this threshold become white.','80%']
+);
+
+my %FXHints=
+(
+  'channel F(x) *'=>['A channel expression, for example to exchange two channels.','red<=>blue'],
+  'charcoal drawing *'=>['Radius x sigma.','0x1'],
+  'color-matrix *'=>['Matrix values, row by row, separated by spaces or commas.','0.393 0.769 0.189 0.349 0.686 0.168 0.272 0.534 0.131'],
+  'connected components *'=>['Connectivity: 4 or 8.','4'],
+  'convolve *'=>['Kernel values, row by row, for a square kernel.','0,-1,0,-1,5,-1,0,-1,0'],
+  'distort *'=>['Arguments for the Distort Type chosen below.','60'],
+  'evaluate *'=>['Value for the Evaluate Type chosen below.','3'],
+  'function *'=>['Parameters for the Function Type chosen below.','3,-90'],
+  'F(x) *'=>['An F(x) expression applied to every pixel.','(r+g+b)/3'],
+  'implode *'=>['Amount. Negative values explode instead.','0.5'],
+  'morph *'=>['Number of in-between frames.','5'],
+  'morphology *'=>['Kernel for the Morphology Method chosen below.','Disk:2'],
+  'oil paint *'=>['Radius in pixels.','3'],
+  'sepia tone *'=>['Threshold.','80%'],
+  'shadow *'=>['Opacity x sigma + x offset + y offset.','60x4+5+5'],
+  'sketch *'=>['Radius x sigma + angle in degrees.','0x10+120'],
+  'solarize *'=>['Threshold.','50%'],
+  'stegano *'=>['Offset at which the clipboard image is hidden.','0'],
+  'swirl *'=>['Degrees of swirl.','60'],
+  'tint'=>['Blend percentage of the Fill Color below.','60'],
+  'vignette *'=>['Radius x sigma + x offset + y offset.','0x20+10+10'],
+  'wave *'=>['Amplitude x wavelength, in pixels.','10x100'],
+  'wavelet denoise *'=>['Threshold.','5%']
+);
+
+my %EnhanceHints=
+(
+  'brightness *'=>['Percentage; 100 leaves the image unchanged.','120'],
+  'brightness-contrast *'=>['Brightness x contrast, each from -100 to 100.','10x20'],
+  'clahe *'=>['Tile width x height + number of bins + clip limit.','25x25%+128+3'],
+  'contrast-stretch *'=>['Black point x white point.','2%x1%'],
+  'gamma *'=>['Above 1 lightens the image, below 1 darkens it.','1.6'],
+  'hue *'=>['Percentage; 100 leaves the image unchanged.','120'],
+  'level *'=>['Black point, white point, gamma.','10%,90%,1.0'],
+  'linear-stretch *'=>['Black point x white point.','2%x1%'],
+  'saturation *'=>['Percentage; 100 leaves the image unchanged.','130'],
+  'sigmoidal-contrast *'=>['Contrast x mid-point.','3x50%']
+);
+
+my %TransformHints=
+(
+  'affine *'=>['Six matrix values: sx, rx, ry, sy, tx, ty.','1,0.2,0,1,0,0'],
+  'chop *'=>['Width x height + x + y of the region to remove.','20x20+0+0'],
+  'crop *'=>['Width x height + x + y of the region to keep.','200x150+10+10'],
+  'deskew'=>['Threshold.','40%'],
+  'roll *'=>['Horizontal and vertical offset, in pixels.','+20+10'],
+  'rotate *'=>['Degrees, clockwise.','45'],
+  'shave *'=>['Width x height to remove from the edges.','10x10'],
+  'shear *'=>['Horizontal x vertical shear, in degrees.','10x0'],
+  'splice *'=>['Width x height + x + y of the space to insert.','20x20+0+0']
+);
+
+my %ResizeHints=
+(
+  'adaptive resize *'=>['Width x height, or a percentage.','50%'],
+  'extent *'=>['Canvas width x height; the image is neither stretched nor shrunk.','800x600'],
+  'liquid rescale *'=>['Width x height, or a percentage.','75x100%'],
+  'resample *'=>['New resolution in dots per inch.','150'],
+  'resize *'=>['Width x height, or a percentage. Append ! to ignore the aspect ratio.','50%'],
+  'sample *'=>['Width x height, or a percentage.','50%'],
+  'scale *'=>['Width x height, or a percentage.','50%'],
+  'thumbnail *'=>['Width x height, or a percentage.','160x160']
+);
+
+my %DecorateHints=
+(
+  'border *'=>['Border width x height.','15x15'],
+  'frame *'=>['Width x height + outer bevel + inner bevel.','15x15+3+3'],
+  'raise *'=>['Width x height of the raised edge.','6x6'],
+  'sunken *'=>['Width x height of the sunken edge.','6x6']
+);
+
+#
+# Return the submit and reset buttons of a form.
+#
+sub SubmitRow
+{
+  my($action, $class) = @_;
+
+  my($label);
+
+  $label=EscapeHTML($ActionLabels{$action} || ucfirst($action));
+  $action=EscapeHTML($action);
+  $class='pt-2' unless defined($class);
+  return(<<XXX);
+<div class="d-flex flex-wrap gap-2 $class">
+  <button type="submit" name="Action" value="$action" class="btn btn-primary px-4 py-2 fw-semibold shadow-sm">$label</button>
+  <button type="reset" class="btn btn-outline-secondary px-4 py-2">Reset</button>
+</div>
+XXX
+}
+
+#
+# Return a color field: the free-form ImageMagick color (a name, #rrggbb,
+# rgb(...), none, ...) with a color picker beside it.  The picker has no
+# name, so only the text field is submitted.
+#
+sub ColorField
+{
+  my($name, $default, $label) = @_;
+
+  my($field);
+
+  $field=$q->textfield(-class=>'form-control',-id=>$name,-name=>$name,
+    -value=>$default,-size=>25,-placeholder=>$label,-autocomplete=>'off',
+    -spellcheck=>'false');
+  return(<<XXX);
+<div class="input-group">
+  <div class="form-floating">
+    $field
+    <label for="$name"><a href="$DocumentDirectory/Color.html" target="help" class="text-decoration-none">$label</a></label>
+  </div>
+  <input type="color" class="form-control form-control-color ms-color" data-color-for="$name" value="#ffffff" title="Pick a color" aria-label="Pick $label" />
+</div>
+XXX
+}
+
+#
+# Return a group of radio buttons or checkboxes as a responsive grid of
+# toggle buttons.  Arguments: type (radio or checkbox), name, label, values,
+# default, target (the id of the field the options are a parameter for), and
+# hints (what that field means for each option).  As with the CGI form
+# helpers, the state of the current request takes precedence over the default.
+#
+sub ChoiceGroup
+{
+  my(%arguments) = @_;
+
+  my($count, $hints, $html, $name, $role, %selected, $target, $type, @values);
+
+  $type=$arguments{type} eq 'checkbox' ? 'checkbox' : 'radio';
+  $name=$arguments{name};
+  @values=@{$arguments{values}};
+  $hints=$arguments{hints} || {};
+  $target=defined($arguments{target}) ?
+    ' data-target="' . EscapeHTML($arguments{target}) . '"' : '';
+  @selected{grep { defined } $q->multi_param($name)}=();
+  if ($type eq 'radio')
+    {
+      my $value=Param($name);
+
+      %selected=defined($value) ? ($value=>1) : ();
+    }
+  %selected=() unless grep { exists($selected{$_}) } @values;
+  %selected=($arguments{default}=>1)
+    if !%selected && defined($arguments{default});
+  $role=$type eq 'radio' ? 'radiogroup' : 'group';
+  $html="<div class=\"mb-4\">\n";
+  $html.="<div class=\"fw-bold mb-2\" id=\"$name-legend\">$arguments{label}</div>\n";
+  $html.="<div class=\"ms-choices\" role=\"$role\" " .
+    "aria-labelledby=\"$name-legend\"$target>\n";
+  $count=0;
+  for my $value (@values)
+  {
+    my($attributes, $hint, $id, $text, $uses);
+
+    $id="$name-" . $count++;
+    $text=$value;
+    $uses=($text =~ s/\s*\*\z//) ? 1 : 0;
+    $text=$ChoiceLabels{$text} || ucfirst($text);
+    $hint=$hints->{$value};
+    $attributes='';
+    $attributes.=' checked="checked"' if exists($selected{$value});
+    $attributes.=' data-param="1"' if $uses || $hint;
+    $attributes.=' data-hint="' . EscapeHTML($hint->[0]) . '"' .
+      ' data-example="' . EscapeHTML($hint->[1]) . '"' if $hint;
+    $html.="<input type=\"$type\" class=\"btn-check\" name=\"$name\" " .
+      "id=\"$id\" value=\"" . EscapeHTML($value) . "\"$attributes />" .
+      "<label class=\"btn\" for=\"$id\">" . EscapeHTML($text) .
+      ($uses ? '<span class="ms-star" title="Uses the parameter">*</span>' :
+      '') . "</label>\n";
+  }
+  $html.="</div>\n</div>\n";
+  return($html);
 }
 
 #
@@ -799,8 +1052,8 @@ sub AnnotateForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="card-title fw-bold mb-3">Annotate Image</h5>
-    <p class="card-text text-secondary mb-0">To <a href="$DocumentDirectory/Annotate.html" target="help" class="text-decoration-none">annotate</a> your image with text, enter your text and location below and press <code>annotate</code>. Configure optional styling parameters as needed.</p>
+    <h1 class="h5 card-title fw-bold mb-3">Annotate Image</h1>
+    <p class="card-text text-secondary mb-0">To <a href="$DocumentDirectory/Annotate.html" target="help" class="text-decoration-none">annotate</a> your image with text, enter your text and location below and press <strong>Annotate</strong>. Configure optional styling parameters as needed.</p>
   </div>
 </div>
 XXX
@@ -816,14 +1069,14 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textarea(-class=>'form-control',-name=>'Text',-columns=>50,-rows=>3,-placeholder=>'Text',-style=>'height: 100px;'), "\n";
+  print $q->textarea(-class=>'form-control',-id=>'Text',-name=>'Text',-columns=>50,-rows=>3,-placeholder=>'Text',-style=>'height: 100px;'), "\n";
   print "<label for=\"Text\">Text to Annotate</label>\n";
   print "</div>\n";
   
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Geometry',-size=>25,-value=>'+0+0',-placeholder=>'Offset'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Geometry',-name=>'Geometry',-size=>25,-value=>'+0+0',-placeholder=>'Offset'), "\n";
   print "<label for=\"Geometry\">Offset</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -831,16 +1084,13 @@ XXX
   my @types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@types],-default=>'SouthEast'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Gravity',-name=>'Gravity',-values=>[@types],-default=>'SouthEast'), "\n";
   print "<label for=\"Gravity\">Gravity</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'annotate'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('annotate');
   print "</div>\n";
   print "</div>\n";
 
@@ -849,41 +1099,32 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Fill',-value=>'white',-size=>25,-placeholder=>'Fill Color'), "\n";
-  print "<label for=\"Fill\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Fill Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('Fill','white','Fill Color');
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Stroke',-value=>'none',-size=>25,-placeholder=>'Stroke Color'), "\n";
-  print "<label for=\"Stroke\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Stroke Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('Stroke','none','Stroke Color');
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Undercolor',-value=>'none',-size=>25,-placeholder=>'Undercolor'), "\n";
-  print "<label for=\"Undercolor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Undercolor</a></label>\n";
-  print "</div>\n";
+  print ColorField('Undercolor','none','Undercolor');
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Pointsize',-value=>'24',-size=>25,-placeholder=>'PointSize'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Pointsize',-name=>'Pointsize',-value=>'24',-size=>25,-placeholder=>'PointSize'), "\n";
   print "<label for=\"Pointsize\">PointSize</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Density',-value=>'90',-size=>25,-placeholder=>'Density'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Density',-name=>'Density',-value=>'90',-size=>25,-placeholder=>'Density'), "\n";
   print "<label for=\"Density\">Density</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'StrokeWidth',-value=>'0',-size=>25,-placeholder=>'Stroke Width'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'StrokeWidth',-name=>'StrokeWidth',-value=>'0',-size=>25,-placeholder=>'Stroke Width'), "\n";
   print "<label for=\"StrokeWidth\">Stroke Width</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -892,19 +1133,19 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Kerning',-value=>'0',-size=>25,-placeholder=>'Kerning'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Kerning',-name=>'Kerning',-value=>'0',-size=>25,-placeholder=>'Kerning'), "\n";
   print "<label for=\"Kerning\">Kerning</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'InterlineSpacing',-value=>'0',-size=>25,-placeholder=>'Interline Spacing'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'InterlineSpacing',-name=>'InterlineSpacing',-value=>'0',-size=>25,-placeholder=>'Interline Spacing'), "\n";
   print "<label for=\"InterlineSpacing\">Interline Spacing</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'InterwordSpacing',-value=>'0',-size=>25,-placeholder=>'Interword Spacing'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'InterwordSpacing',-name=>'InterwordSpacing',-value=>'0',-size=>25,-placeholder=>'Interword Spacing'), "\n";
   print "<label for=\"InterwordSpacing\">Interword Spacing</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -914,18 +1155,18 @@ XXX
   my @directions=OptionList('direction');
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->scrolling_list(-class=>'form-select',-name=>'Font',-values=>[@fonts],-size=>5, -style=>'height: 200px;'), "\n";
-  print "<label for=\"Font\"><a href=\"$DocumentDirectory/fonts/\" class=\"text-decoration-none\">Font</a></label>\n";
-  print "</div>\n";
+  print "<label for=\"Font\" class=\"form-label small text-body-secondary mb-1\"><a href=\"$DocumentDirectory/fonts/\" class=\"ms-help\">Font</a></label>\n";
+  print "<input type=\"search\" class=\"form-control form-control-sm mb-2\" placeholder=\"Type to filter fonts\" aria-label=\"Filter fonts\" data-filter-for=\"Font\" autocomplete=\"off\" />\n";
+  print $q->scrolling_list(-class=>'form-select',-id=>'Font',-name=>'Font',-values=>[@fonts],-size=>7), "\n";
   print "<div class=\"form-floating mt-2\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'FontURL',-value=>'http://',-size=>25,-placeholder=>'Font URL'), "\n";
-  print "<label for=\"FontURL\">Custom Font URL</label>\n";
+  print $q->textfield(-class=>'form-control',-id=>'FontURL',-name=>'FontURL',-size=>25,-placeholder=>'Font URL',-inputmode=>'url',-autocomplete=>'off',-spellcheck=>'false'), "\n";
+  print "<label for=\"FontURL\">Custom Font URL (optional)</label>\n";
+  print "<div class=\"form-text\">A TrueType or OpenType font on the web, used instead of the font selected above.</div>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Direction',-values=>[@directions]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Direction',-name=>'Direction',-values=>[@directions]), "\n";
   print "<label for=\"Direction\">Direction</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -934,19 +1175,19 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Translate',-value=>'0.0, 0.0',-size=>25,-placeholder=>'Translate'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Translate',-name=>'Translate',-value=>'0.0, 0.0',-size=>25,-placeholder=>'Translate'), "\n";
   print "<label for=\"Translate\">Translate</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Scale',-value=>'1.0, 1.0',-size=>25,-placeholder=>'Scale'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Scale',-name=>'Scale',-value=>'1.0, 1.0',-size=>25,-placeholder=>'Scale'), "\n";
   print "<label for=\"Scale\">Scale</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Rotate',-value=>'0.0',-size=>25,-placeholder=>'Rotate'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Rotate',-name=>'Rotate',-value=>'0.0',-size=>25,-placeholder=>'Rotate'), "\n";
   print "<label for=\"Rotate\">Rotate</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -955,21 +1196,18 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SkewX',-value=>'0.0',-size=>25,-placeholder=>'Skew X'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'SkewX',-name=>'SkewX',-value=>'0.0',-size=>25,-placeholder=>'Skew X'), "\n";
   print "<label for=\"SkewX\">Skew X</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SkewY',-value=>'0.0',-size=>25,-placeholder=>'Skew Y'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'SkewY',-name=>'SkewY',-value=>'0.0',-size=>25,-placeholder=>'Skew Y'), "\n";
   print "<label for=\"SkewY\">Skew Y</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BackgroundColor',-value=>'none',-size=>25,-placeholder=>'Background Color'), "\n";
-  print "<label for=\"BackgroundColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Background Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BackgroundColor','none','Background Color');
   print "</div>\n";
   print "</div>\n";
 
@@ -985,6 +1223,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('annotate','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -1202,8 +1441,8 @@ sub ColormapForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="card-title fw-bold mb-3">Colormap Settings</h5>
-    <p class="card-text text-secondary mb-0">Select options for creating or altering the image <a href="$DocumentDirectory/Colormap.html" target="help" class="text-decoration-none">colormap</a>. Options include color reduction, dithering, or grayscale conversion. Press <code>quantize</code> when ready.</p>
+    <h1 class="h5 card-title fw-bold mb-3">Colormap Settings</h1>
+    <p class="card-text text-secondary mb-0">Select options for creating or altering the image <a href="$DocumentDirectory/Colormap.html" target="help" class="text-decoration-none">colormap</a>. Options include color reduction, dithering, or grayscale conversion. Press <strong>Apply Colormap</strong> when ready.</p>
   </div>
 </div>
 XXX
@@ -1220,45 +1459,37 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-value=>'256',-placeholder=>'Parameter'), "\n";
-  print "<label for=\"Parameter\">Parameter</label>\n";
+  print $q->textfield(-class=>'form-control',-id=>'Parameter',-name=>'Parameter',-size=>25,-value=>'256',-placeholder=>'Parameter'), "\n";
+  print "<label for=\"Parameter\">Number of Colors</label>\n";
+  print "<div class=\"form-text\">The number of colors to keep. Ordered dither and kmeans read their own parameter from this field instead.</div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Options</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->checkbox_group(-name=>'Options',-values=>@OptionTypes,-columns=>3,-default=>'dither',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
+  print ChoiceGroup(type=>'checkbox',name=>'Options',label=>"Options",
+    values=>$OptionTypes[0],default=>'dither');
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'quantize'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('quantize');
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
-  print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Transform Properties</div>\n";
+  print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Colormap Properties</div>\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3\">\n";
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'TransparentColor',-value=>'none',-size=>25,-placeholder=>'Transparent Color'), "\n";
-  print "<label for=\"TransparentColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Transparent Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('TransparentColor','none','Transparent Color');
   print "</div>\n";
   
   my @types=OptionList('colorspace');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Colorspace',-values=>[@types],-default=>'sRGB'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Colorspace',-name=>'Colorspace',-values=>[@types],-default=>'sRGB'), "\n";
   print "<label for=\"Colorspace\"><a href=\"$DocumentDirectory/Colorspace.html\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('quantize','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -1294,7 +1525,7 @@ sub Comment
   print <<XXX;
 <div class="card shadow-sm mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-3">Comment Received</h5>
+    <h1 class="h5 fw-bold mb-3">Comment Received</h1>
     <div class="p-3 bg-body-tertiary rounded mb-3 border">
       <pre class="mb-0 overflow-auto" style="max-height: 50vh;"><code>@{[ EscapeHTML($comment) ]}</code></pre>
     </div>
@@ -1318,7 +1549,7 @@ sub CommentForm
   print <<XXX;
 <div class="card shadow-sm mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Send Feedback</h5>
+    <h1 class="h5 fw-bold mb-2">Send Feedback</h1>
     <p class="text-secondary mb-0">If you have comments or problems with <code>ImageMagick Studio</code>, submit your details below. Include a valid email address if you require a response.</p>
   </div>
 </div>
@@ -1340,10 +1571,7 @@ XXX
   print "<label for=\"Comment\">Your Comment</label>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'send'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('send');
   print "</div>\n";
   print "</div>\n";
   print $q->end_form, "\n";
@@ -1406,8 +1634,8 @@ sub CompareForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Compare Images</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Compare.html" target="help" class="text-decoration-none">compare</a> images, select a local file or enter a remote URL. Choose parameters and click <code>compare</code>.</p>
+    <h1 class="h5 fw-bold mb-2">Compare Images</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Compare.html" target="help" class="text-decoration-none">compare</a> images, select a local file or enter a remote URL. Choose parameters and click <strong>Compare</strong>.</p>
   </div>
 </div>
 XXX
@@ -1424,19 +1652,16 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"mb-3\">\n";
-  print "<label class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Filename.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
-  print $q->filefield(-class=>'form-control',-name=>'CompareFile',-size=>50,-maxlength=>1024), "\n";
+  print "<label for=\"CompareFile\" class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Filename.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
+  print $q->filefield(-class=>'form-control',-id=>'CompareFile',-name=>'CompareFile',-size=>50,-maxlength=>1024), "\n";
   print "</div>\n";
 
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'CompareURL',-size=>50,-placeholder=>'URL'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'CompareURL',-name=>'CompareURL',-size=>50,-placeholder=>'URL'), "\n";
   print "<label for=\"CompareURL\"><a href=\"$DocumentDirectory/URL.html\" target=\"help\" class=\"text-decoration-none\">URL</a></label>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'compare'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('compare');
   print "</div>\n";
   print "</div>\n";
 
@@ -1446,7 +1671,7 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Fuzz',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
   print "<label for=\"Fuzz\"><a href=\"$DocumentDirectory/Fuzz.html\" target=\"help\" class=\"text-decoration-none\">Fuzz</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1454,7 +1679,7 @@ XXX
   my @types=OptionList('metric');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'MetricType',-values=>[@types],-default=>'NCC'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'MetricType',-name=>'MetricType',-values=>[@types],-default=>'NCC'), "\n";
   print "<label for=\"MetricType\"><a href=\"$DocumentDirectory/Metric.html\" target=\"help\" class=\"text-decoration-none\">Metric</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1462,7 +1687,7 @@ XXX
   my @channels=OptionList('channel');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'ChannelType',-values=>[@channels],-default=>'Default'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'ChannelType',-name=>'ChannelType',-values=>[@channels],-default=>'Default'), "\n";
   print "<label for=\"ChannelType\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel Type</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1473,6 +1698,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('compare','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -1559,8 +1785,8 @@ sub CompositeForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Composite Image</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Composite.html" target="help" class="text-decoration-none">composite</a> images, upload a file or specify a remote URL. Select placement and composition parameters, then press <code>composite</code>.</p>
+    <h1 class="h5 fw-bold mb-2">Composite Image</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Composite.html" target="help" class="text-decoration-none">composite</a> images, upload a file or specify a remote URL. Select placement and composition parameters, then press <strong>Composite</strong>.</p>
   </div>
 </div>
 XXX
@@ -1577,19 +1803,19 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"mb-3\">\n";
-  print "<label class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Filename.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
-  print $q->filefield(-class=>'form-control',-name=>'CompositeFile',-size=>50,-maxlength=>1024), "\n";
+  print "<label for=\"CompositeFile\" class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Filename.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
+  print $q->filefield(-class=>'form-control',-id=>'CompositeFile',-name=>'CompositeFile',-size=>50,-maxlength=>1024), "\n";
   print "</div>\n";
 
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'CompositeURL',-size=>50,-placeholder=>'URL'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'CompositeURL',-name=>'CompositeURL',-size=>50,-placeholder=>'URL'), "\n";
   print "<label for=\"CompositeURL\"><a href=\"$DocumentDirectory/URL.html\" target=\"help\" class=\"text-decoration-none\">URL</a></label>\n";
   print "</div>\n";
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Geometry',-size=>25,-value=>'+0+0',-placeholder=>'Offset'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Geometry',-name=>'Geometry',-size=>25,-value=>'+0+0',-placeholder=>'Offset'), "\n";
   print "<label for=\"Geometry\">Offset</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1597,16 +1823,13 @@ XXX
   my @types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@types],-default=>'Center'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Gravity',-name=>'Gravity',-values=>[@types],-default=>'Center'), "\n";
   print "<label for=\"Gravity\">Gravity</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'composite'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('composite');
   print "</div>\n";
   print "</div>\n";
 
@@ -1616,7 +1839,7 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Blend',-size=>25,-value=>'0%',-placeholder=>'Blend'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Blend',-name=>'Blend',-size=>25,-value=>'0%',-placeholder=>'Blend'), "\n";
   print "<label for=\"Blend\">Blend</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1624,7 +1847,7 @@ XXX
   my @compose_types=OptionList('compose');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'ComposeType',-values=>[@compose_types],-default=>'SrcOver'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'ComposeType',-name=>'ComposeType',-values=>[@compose_types],-default=>'SrcOver'), "\n";
   print "<label for=\"ComposeType\">Compose</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1633,16 +1856,13 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Rotate',-size=>25,-value=>'0.0',-placeholder=>'Rotate'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Rotate',-name=>'Rotate',-size=>25,-value=>'0.0',-placeholder=>'Rotate'), "\n";
   print "<label for=\"Rotate\">Rotate</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BackgroundColor',-value=>'none',-size=>25,-placeholder=>'Background Color'), "\n";
-  print "<label for=\"BackgroundColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Background Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BackgroundColor','none','Background Color');
   print "</div>\n";
   print "</div>\n";
 
@@ -1661,6 +1881,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('composite','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -1746,8 +1967,8 @@ sub DecorateForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Decorate Image</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Decorate.html" target="help" class="text-decoration-none">decorate</a> your image with a border or frame, configure parameters below and press <code>decorate</code>.</p>
+    <h1 class="h5 fw-bold mb-2">Decorate Image</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Decorate.html" target="help" class="text-decoration-none">decorate</a> your image with a border or frame, configure parameters below and press <strong>Decorate</strong>.</p>
   </div>
 </div>
 XXX
@@ -1765,30 +1986,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Geometry',-size=>25,-value=>'15x15+3+3',-placeholder=>'Decoration Geometry'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Geometry',-name=>'Geometry',-size=>25,-value=>'15x15+3+3',-placeholder=>'Decoration Geometry'), "\n";
   print "<label for=\"Geometry\">Decoration Geometry</label>\n";
+  print "<div class=\"form-text\" id=\"Geometry-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Color',-size=>25,-value=>'gray',-placeholder=>'Color'), "\n";
-  print "<label for=\"Color\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('Color','gray','Color');
   print "</div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Choose Decoration</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>4,-default=>'frame *',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"Choose Decoration",
+    values=>$OptionTypes[0],default=>'frame *',target=>'Geometry',hints=>\%DecorateHints);
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'decorate'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('decorate');
   print "</div>\n";
   print "</div>\n";
 
@@ -1797,11 +2009,12 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   my @types=OptionList('compose');
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'ComposeType',-values=>[@types],-default=>'SrcOver'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'ComposeType',-name=>'ComposeType',-values=>[@types],-default=>'SrcOver'), "\n";
   print "<label for=\"ComposeType\">Compose</label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('decorate','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -2009,8 +2222,8 @@ sub Download
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4 text-center">
-    <h5 class="fw-bold mb-3">Converted Image</h5>
-    <p class="text-secondary mb-3">Click on any image to view or Shift-click to download to your local drive. Click <code>upload</code> to transfer to a remote server.</p>
+    <h1 class="h5 fw-bold mb-3">Converted Image</h1>
+    <p class="text-secondary mb-3">Your image is ready. Use the button below to save it, or click a thumbnail to open it in a new tab.</p>
 XXX
   ;
   if ($#$image > 0)
@@ -2058,6 +2271,27 @@ XXX
   if (Param('Option') eq 'clipboard') {
     print '<p class="text-muted small fst-italic mt-2 mb-0">* This image was saved to the ImageMagick Studio clipboard.</p>';
   }
+  {
+    my(@files, %listed);
+
+    #
+    # Offer a button for each file that was written.
+    #
+    if ((Param('Option') ne 'single file') || ($#$image == 0))
+      { @files=("$basename.$format"); }
+    else
+      {
+        @files=grep { /^[A-Za-z0-9_.-]+\z/ && !$listed{$_}++ }
+          split(/\xff/,$montage->Get('directory'));
+      }
+    if (@files && (scalar(@files) <= 12))
+      {
+        print "<div class=\"d-flex flex-wrap justify-content-center gap-2 mt-3\">\n";
+        print "<a class=\"btn btn-success fw-semibold px-4\" href=\"$url/$_\" download=\"$_\">Download $_</a>\n"
+          for @files;
+        print "</div>\n";
+      }
+  }
   print "</div></div>\n";
   #
   # Image upload form.
@@ -2072,9 +2306,10 @@ XXX
   print $q->hidden(-name=>'Magick'), "\n";
   print $q->hidden(-name=>'Action',-class=>'btn btn-primary',-value=>'upload'), "\n";
   
-  print "<div class=\"card shadow-sm border-0 mb-4\">\n";
-  print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Upload Properties</div>\n";
+  print "<details class=\"card shadow-sm border-0 mb-4 ms-advanced\">\n";
+  print "<summary class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Send to an FTP Server</summary>\n";
   print "<div class=\"card-body p-4\">\n";
+  print "<p class=\"text-secondary mb-4\">Optionally transfer the converted image straight to an FTP server you have an account on.</p>\n";
   $hostname=GetHostname($q->remote_host());
   $username='anonymous';
   $username=$q->remote_user() if $q->remote_user();
@@ -2082,14 +2317,14 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Hostname',-size=>50,-value=>$hostname,-placeholder=>'FTP Hostname'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Hostname',-name=>'Hostname',-size=>50,-value=>$hostname,-placeholder=>'FTP Hostname'), "\n";
   print "<label for=\"Hostname\"><a href=\"$DocumentDirectory/Upload.html\" target=\"help\" class=\"text-decoration-none\">FTP Server Name</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Username',-size=>25,-value=>$username,-placeholder=>'Account Name'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Username',-name=>'Username',-size=>25,-value=>$username,-placeholder=>'Account Name'), "\n";
   print "<label for=\"Username\"><a href=\"$DocumentDirectory/Upload.html\" target=\"help\" class=\"text-decoration-none\">Account Name</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2098,33 +2333,30 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->password_field(-class=>'form-control',-name=>'Password',-size=>25,-placeholder=>'Password'), "\n";
+  print $q->password_field(-class=>'form-control',-id=>'Password',-name=>'Password',-size=>25,-placeholder=>'Password'), "\n";
   print "<label for=\"Password\"><a href=\"$DocumentDirectory/Upload.html\" target=\"help\" class=\"text-decoration-none\">Password</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Directory',-size=>50,-placeholder=>'Directory'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Directory',-name=>'Directory',-size=>50,-placeholder=>'Directory'), "\n";
   print "<label for=\"Directory\"><a href=\"$DocumentDirectory/Upload.html\" target=\"help\" class=\"text-decoration-none\">Upload Directory</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Filename',-size=>50,-value=>"$basename.$format",-placeholder=>'Filename'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Filename',-name=>'Filename',-size=>50,-value=>"$basename.$format",-placeholder=>'Filename'), "\n";
   print "<label for=\"Filename\"><a href=\"$DocumentDirectory/Upload.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'upload'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('upload');
 
   print "</div>\n";
-  print "</div>\n";
+  print "</details>\n";
   print $q->end_form, "\n";
   Trailer(undef);
 }
@@ -2162,8 +2394,8 @@ sub DownloadForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Download Image</h5>
-    <p class="text-secondary mb-0">Select an <a href="$DocumentDirectory/Download.html" target="help" class="text-decoration-none">output</a> format and configure attributes. Press <code>output</code> to convert and download the file.</p>
+    <h1 class="h5 fw-bold mb-2">Download Image</h1>
+    <p class="text-secondary mb-0">Select an <a href="$DocumentDirectory/Download.html" target="help" class="text-decoration-none">output</a> format and configure attributes. Press <strong>Convert</strong> to convert and download the file.</p>
   </div>
 </div>
 XXX
@@ -2181,22 +2413,17 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   $format=Param('Magick');
   @formats=grep { !$UnsafeFormats{lc($_)} } FormatList();
-  print "<div class=\"form-floating mb-3\">\n";
-  print $q->scrolling_list(-class=>'form-select',-name=>'Format',-values=>[@formats],-size=>5,-default=>$format), "\n";
-  print "<label for=\"Format\"><a href=\"$DocumentDirectory/Format.html\" target=\"help\" class=\"text-decoration-none\">Format</a></label>\n";
-  print "</div>\n";
-
   print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\"><a href=\"$DocumentDirectory/Storage.html\" target=\"help\" class=\"text-decoration-none\">Storage Type</a></label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'multi-frame file',-class=>'form-check-input'), "\n";
-  print "</div>\n";
+  print "<label for=\"Format\" class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Format.html\" target=\"help\" class=\"ms-help\">Format</a></label>\n";
+  print "<input type=\"search\" class=\"form-control mb-2\" placeholder=\"Type to filter formats, e.g. png\" aria-label=\"Filter formats\" data-filter-for=\"Format\" autocomplete=\"off\" />\n";
+  print $q->scrolling_list(-class=>'form-select',-id=>'Format',-name=>'Format',-values=>[@formats],-size=>8,-default=>$format), "\n";
+  print "<div class=\"form-text\">Leave the selection as it is to keep the current format.</div>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'output'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"<a href=\"$DocumentDirectory/Storage.html\" target=\"help\" class=\"text-decoration-none\">Storage Type</a>",
+    values=>$OptionTypes[0],default=>'multi-frame file');
+
+  print SubmitRow('output');
   print "</div>\n";
   print "</div>\n";
 
@@ -2212,28 +2439,28 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Type',-values=>[@type_opts]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Type',-name=>'Type',-values=>[@type_opts]), "\n";
   print "<label for=\"Type\">Image Type</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Compress',-values=>[@compress_opts]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Compress',-name=>'Compress',-values=>[@compress_opts]), "\n";
   print "<label for=\"Compress\">Compress</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'All'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Channel',-name=>'Channel',-values=>[@channels],-default=>'All'), "\n";
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Alpha',-values=>[@alpha_opts],-default=>'Undefined'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Alpha',-name=>'Alpha',-values=>[@alpha_opts],-default=>'Undefined'), "\n";
   print "<label for=\"Alpha\">Alpha</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2246,21 +2473,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Dispose',-values=>[@dispose_opts],-default=>'Undefined'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Dispose',-name=>'Dispose',-values=>[@dispose_opts],-default=>'Undefined'), "\n";
   print "<label for=\"Dispose\">Dispose</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Interlace',-values=>[@interlace_opts],-default=>'None'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Interlace',-name=>'Interlace',-values=>[@interlace_opts],-default=>'None'), "\n";
   print "<label for=\"Interlace\"><a href=\"$DocumentDirectory/Interlace.html\" target=\"help\" class=\"text-decoration-none\">Interlace</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Preview',-values=>[@preview_opts]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Preview',-name=>'Preview',-values=>[@preview_opts]), "\n";
   print "<label for=\"Preview\">Preview</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2269,21 +2496,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Delay',-size=>15,-value=>$image->Get('delay'),-placeholder=>'Delay'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Delay',-name=>'Delay',-size=>15,-value=>$image->Get('delay'),-placeholder=>'Delay'), "\n";
   print "<label for=\"Delay\"><a href=\"$DocumentDirectory/Delay.html\" target=\"help\" class=\"text-decoration-none\">Delay</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Loop',-size=>15,-value=>$image->Get('loop'),-placeholder=>'Loop'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Loop',-name=>'Loop',-size=>15,-value=>$image->Get('loop'),-placeholder=>'Loop'), "\n";
   print "<label for=\"Loop\"><a href=\"$DocumentDirectory/Loop.html\" target=\"help\" class=\"text-decoration-none\">Loop</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Quality',-size=>15,-value=>$image->Get('quality'),-placeholder=>'Quality'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Quality',-name=>'Quality',-size=>15,-value=>$image->Get('quality'),-placeholder=>'Quality'), "\n";
   print "<label for=\"Quality\"><a href=\"$DocumentDirectory/Quality.html\" target=\"help\" class=\"text-decoration-none\">Quality</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2292,35 +2519,35 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Depth',-size=>25,-value=>$image->Get('depth'),-placeholder=>'Image Depth'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Depth',-name=>'Depth',-size=>25,-value=>$image->Get('depth'),-placeholder=>'Image Depth'), "\n";
   print "<label for=\"Depth\">Image Depth</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Offset',-size=>25,-value=>2,-placeholder=>'Smush Offset'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Offset',-name=>'Offset',-size=>25,-value=>2,-placeholder=>'Smush Offset'), "\n";
   print "<label for=\"Offset\">Smush Offset</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Page',-size=>25,-placeholder=>'Page Geometry'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Page',-name=>'Page',-size=>25,-placeholder=>'Page Geometry'), "\n";
   print "<label for=\"Page\"><a href=\"$DocumentDirectory/Page.html\" target=\"help\" class=\"text-decoration-none\">Page Geometry</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Passphrase',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase'), "\n";
   print "<label for=\"Passphrase\"><a href=\"$DocumentDirectory/Passphrase.html\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textarea(-class=>'form-control',-name=>'Comment',-columns=>50,-rows=>3,-value=>$image->Get('comment'),-placeholder=>'Comment',-style=>'height: 80px;'), "\n";
+  print $q->textarea(-class=>'form-control',-id=>'Comment',-name=>'Comment',-columns=>50,-rows=>3,-value=>$image->Get('comment'),-placeholder=>'Comment',-style=>'height: 80px;'), "\n";
   print "<label for=\"Comment\">Comment</label>\n";
   print "</div>\n";
 
@@ -2345,6 +2572,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('output','mb-4');
   print $q->end_form, "\n";
   Trailer(undef);
 }
@@ -2436,8 +2664,8 @@ sub DrawForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Draw Vector Graphics</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Draw.html" target="help" class="text-decoration-none">draw</a> on your image, select a primitive, specify coordinates, and press <code>draw</code>.</p>
+    <h1 class="h5 fw-bold mb-2">Draw Vector Graphics</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Draw.html" target="help" class="text-decoration-none">draw</a> on your image, select a primitive, specify coordinates, and press <strong>Draw</strong>.</p>
   </div>
 </div>
 XXX
@@ -2454,19 +2682,16 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   my @types=DrawPrimitives();
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Primitive',-values=>[@types],-default=>'Line'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Primitive',-name=>'Primitive',-values=>[@types],-default=>'Line'), "\n";
   print "<label for=\"Primitive\">Primitive</label>\n";
   print "</div>\n";
 
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textarea(-class=>'form-control',-name=>'Coordinates',-columns=>50,-rows=>2,-value=>'+10+10  +60+60',-placeholder=>'Coordinates',-style=>'height: 80px;'), "\n";
+  print $q->textarea(-class=>'form-control',-id=>'Coordinates',-name=>'Coordinates',-columns=>50,-rows=>2,-value=>'+10+10  +60+60',-placeholder=>'Coordinates',-style=>'height: 80px;'), "\n";
   print "<label for=\"Coordinates\">Coordinates</label>\n";
   print "</div>\n";
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'draw'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('draw');
   print "</div>\n";
   print "</div>\n";
 
@@ -2475,22 +2700,16 @@ XXX
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Fill',-value=>'white',-size=>25,-placeholder=>'Fill Color'), "\n";
-  print "<label for=\"Fill\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Fill Color</a></label>\n";
+  print ColorField('Fill','white','Fill Color');
   print "</div>\n";
+
+  print "<div class=\"col-md-4\">\n";
+  print ColorField('Stroke','none','Stroke Color');
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Stroke',-value=>'none',-size=>25,-placeholder=>'Stroke Color'), "\n";
-  print "<label for=\"Stroke\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Stroke Color</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"col-md-4\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'StrokeWidth',-value=>'1',-size=>25,-placeholder=>'Stroke Width'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'StrokeWidth',-name=>'StrokeWidth',-value=>'1',-size=>25,-placeholder=>'Stroke Width'), "\n";
   print "<label for=\"StrokeWidth\">Stroke Width</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2499,21 +2718,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Translate',-value=>'0.0, 0.0',-size=>25,-placeholder=>'Translate'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Translate',-name=>'Translate',-value=>'0.0, 0.0',-size=>25,-placeholder=>'Translate'), "\n";
   print "<label for=\"Translate\">Translate</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Scale',-value=>'1.0, 1.0',-size=>25,-placeholder=>'Scale'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Scale',-name=>'Scale',-value=>'1.0, 1.0',-size=>25,-placeholder=>'Scale'), "\n";
   print "<label for=\"Scale\">Scale</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Rotate',-value=>'0.0',-size=>25,-placeholder=>'Rotate'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Rotate',-name=>'Rotate',-value=>'0.0',-size=>25,-placeholder=>'Rotate'), "\n";
   print "<label for=\"Rotate\">Rotate</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2522,14 +2741,14 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SkewX',-value=>'0.0',-size=>25,-placeholder=>'Skew X'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'SkewX',-name=>'SkewX',-value=>'0.0',-size=>25,-placeholder=>'Skew X'), "\n";
   print "<label for=\"SkewX\">Skew X</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SkewY',-value=>'0.0',-size=>25,-placeholder=>'Skew Y'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'SkewY',-name=>'SkewY',-value=>'0.0',-size=>25,-placeholder=>'Skew Y'), "\n";
   print "<label for=\"SkewY\">Skew Y</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -2547,6 +2766,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('draw','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -2949,8 +3169,8 @@ sub EffectsForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Apply Effects</h5>
-    <p class="text-secondary mb-0">To apply an <a href="$DocumentDirectory/Effects.html" target="help" class="text-decoration-none">effect</a> to your image, select the method and set the parameter value if required (*). Press <code>effect</code> to process.</p>
+    <h1 class="h5 fw-bold mb-2">Apply Effects</h1>
+    <p class="text-secondary mb-0">To apply an <a href="$DocumentDirectory/Effects.html" target="help" class="text-decoration-none">effect</a> to your image, select the method and set the parameter value if required (*). Press <strong>Apply Effect</strong> to process.</p>
   </div>
 </div>
 XXX
@@ -2966,24 +3186,15 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"Choose Effect",
+    values=>$OptionTypes[0],default=>'sharpen *',target=>'Parameter',hints=>\%EffectHints);
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-value=>'0.0x1.0',-placeholder=>'Parameter'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Parameter',-name=>'Parameter',-size=>25,-value=>'0.0x1.0',-placeholder=>'Parameter'), "\n";
   print "<label for=\"Parameter\">Parameter</label>\n";
-  print "<div class=\"form-text\">Guided filter: <code>radius</code>x<code>epsilon</code>[x<code>subsampling</code>], e.g. <code>8x0.01</code>. Larger epsilon smooths more.</div>\n"
-    if HasGuidedFilter();
+  print "<div class=\"form-text\" id=\"Parameter-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Choose Effect</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'sharpen *',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'effect'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('effect');
   print "</div>\n";
   print "</div>\n";
 
@@ -2995,7 +3206,7 @@ XXX
   my @methods=OptionList('virtual-pixel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'VirtualPixelMethod',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
   print "<label for=\"VirtualPixelMethod\">Virtual Pixel Method</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3003,7 +3214,7 @@ XXX
   my @channels=OptionList('channel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Channel',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3011,7 +3222,7 @@ XXX
     {
       print "<div class=\"col-md-6\">\n";
       print "<div class=\"form-floating\">\n";
-      print $q->popup_menu(-class=>'form-select',-name=>'GuidedFilterMode',-values=>['auto','channel','gray','color'],-default=>'auto'), "\n";
+      print $q->popup_menu(-class=>'form-select',-id=>'GuidedFilterMode',-name=>'GuidedFilterMode',-values=>['auto','channel','gray','color'],-default=>'auto'), "\n";
       print "<label for=\"GuidedFilterMode\">Guided Filter Mode</label>\n";
       print "</div>\n";
       print "</div>\n";
@@ -3025,6 +3236,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('effect','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -3137,8 +3349,8 @@ sub EnhanceForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Enhance Image</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Enhance.html" target="help" class="text-decoration-none">enhance</a> your image, select the method and supply a parameter if required (*). Press <code>enhance</code> to continue.</p>
+    <h1 class="h5 fw-bold mb-2">Enhance Image</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Enhance.html" target="help" class="text-decoration-none">enhance</a> your image, select the method and supply a parameter if required (*). Press <strong>Enhance</strong> to continue.</p>
   </div>
 </div>
 XXX
@@ -3154,22 +3366,15 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"Choose Enhancement",
+    values=>$OptionTypes[0],default=>'gamma *',target=>'Parameter',hints=>\%EnhanceHints);
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-value=>'1.6',-placeholder=>'Parameter'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Parameter',-name=>'Parameter',-size=>25,-value=>'1.6',-placeholder=>'Parameter'), "\n";
   print "<label for=\"Parameter\">Parameter</label>\n";
+  print "<div class=\"form-text\" id=\"Parameter-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Choose Enhancement</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'gamma *',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'enhance'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('enhance');
   print "</div>\n";
   print "</div>\n";
 
@@ -3181,7 +3386,7 @@ XXX
   my @methods=OptionList('virtual-pixel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'VirtualPixelMethod',-name=>'VirtualPixelMethod',-values=>[@methods]), "\n";
   print "<label for=\"VirtualPixelMethod\">Virtual Pixel Method</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3189,7 +3394,7 @@ XXX
   my @channels=OptionList('channel');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Channel',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3197,6 +3402,7 @@ XXX
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('enhance','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -3214,19 +3420,24 @@ sub Error
   Header($message) unless $header;
   $message=EscapeHTML($message);
   $qualifier=EscapeHTML($qualifier);
+  $qualifier="<p class=\"card-text text-secondary mb-1\">$qualifier</p>"
+    if length($qualifier);
   $errno=EscapeHTML($errno);
+  $errno="<p class=\"card-text text-muted small mb-0\"><code>$errno</code></p>"
+    if length($errno);
   print <<XXX;
-<div class="card border-danger shadow-sm mb-4">
+<div class="card border-danger shadow-sm mb-4" role="alert">
   <div class="card-body p-4 text-center">
     <div class="text-danger mb-3">
-      <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-exclamation-octagon-fill" viewBox="0 0 16 16">
-        <path d="M11.46 1e-3M11.46.1L15.9 4.54c.09.09.14.21.14.34v6.24c0 .13-.05.25-.14.34L11.46 15.9c-.09.09-.21.14-.34.14H4.88c-.13 0-.25-.05-.34-.14L.1 11.46a.5.5 0 0 1-.14-.34V4.88c0-.13.05-.25.14-.34L4.54.1c.09-.09.21-.14.34-.14h6.24c.13 0 .25.05.34.14zM8 4a.905.905 0 0 0-.9.995l.35 3.507a.552.552 0 0 0 1.1 0l.35-3.507A.905.905 0 0 0 8 4zm.002 6a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/>
+      <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-exclamation-octagon-fill" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M11.46.146A.5.5 0 0 0 11.107 0H4.893a.5.5 0 0 0-.353.146L.146 4.54A.5.5 0 0 0 0 4.893v6.214a.5.5 0 0 0 .146.353l4.394 4.394a.5.5 0 0 0 .353.146h6.214a.5.5 0 0 0 .353-.146l4.394-4.394a.5.5 0 0 0 .146-.353V4.893a.5.5 0 0 0-.146-.353L11.46.146zM8 4c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 0 1-1.1 0L7.1 4.995A.905.905 0 0 1 8 4zm.002 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z"/>
       </svg>
     </div>
-    <h4 class="card-title text-danger fw-bold mb-2">$message</h4>
-    <p class="card-text text-secondary mb-1">$qualifier</p>
-    <p class="card-text text-muted small mb-3"><code>$errno</code></p>
-    <p class="text-secondary mb-0">Press <code>Back</code> to correct the error or choose a navigation item above.</p>
+    <h1 class="h4 card-title text-danger fw-bold mb-2">$message</h1>
+    $qualifier
+    $errno
+    <p class="text-secondary mt-3 mb-3">Go back to correct the problem, or choose a tool from the menu above.</p>
+    <button type="button" class="btn btn-outline-secondary px-4" onclick="history.back()">&larr; Go Back</button>
   </div>
 </div>
 XXX
@@ -3477,8 +3688,8 @@ sub FXForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Special Effects (F/X)</h5>
-    <p class="text-secondary mb-0">To apply special <a href="$DocumentDirectory/FX.html" target="help" class="text-decoration-none">effects</a>, choose an option and supply parameter values if required (*). Press <code>effect</code> to execute.</p>
+    <h1 class="h5 fw-bold mb-2">Special Effects (F/X)</h1>
+    <p class="text-secondary mb-0">To apply special <a href="$DocumentDirectory/FX.html" target="help" class="text-decoration-none">effects</a>, choose an option and supply parameter values if required (*). Press <strong>Apply Effect</strong> to execute.</p>
   </div>
 </div>
 XXX
@@ -3494,22 +3705,15 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"Choose Special Effect",
+    values=>$OptionTypes[0],default=>'swirl *',target=>'Parameter',hints=>\%FXHints);
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-value=>'60',-placeholder=>'Parameter'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Parameter',-name=>'Parameter',-size=>25,-value=>'60',-placeholder=>'Parameter'), "\n";
   print "<label for=\"Parameter\">Parameter</label>\n";
+  print "<div class=\"form-text\" id=\"Parameter-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Choose Special Effect</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'swirl *',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'effect'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('effect');
   print "</div>\n";
   print "</div>\n";
 
@@ -3524,21 +3728,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'DistortType',-values=>[@distorts],-default=>'Arc'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'DistortType',-name=>'DistortType',-values=>[@distorts],-default=>'Arc'), "\n";
   print "<label for=\"DistortType\">Distort Type</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'EvaluateType',-values=>[@operators],-default=>'Sin'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'EvaluateType',-name=>'EvaluateType',-values=>[@operators],-default=>'Sin'), "\n";
   print "<label for=\"EvaluateType\">Evaluate Type</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'FunctionType',-values=>[@functions],-default=>'Sin'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'FunctionType',-name=>'FunctionType',-values=>[@functions],-default=>'Sin'), "\n";
   print "<label for=\"FunctionType\">Function Type</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3551,21 +3755,21 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'MorphologyMethod',-values=>[@morph_methods]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'MorphologyMethod',-name=>'MorphologyMethod',-values=>[@morph_methods]), "\n";
   print "<label for=\"MorphologyMethod\">Morphology Method</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'VirtualPixelMethod',-values=>[@virt_methods]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'VirtualPixelMethod',-name=>'VirtualPixelMethod',-values=>[@virt_methods]), "\n";
   print "<label for=\"VirtualPixelMethod\">Virtual Pixel Method</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Channel',-name=>'Channel',-values=>[@channels],-default=>'Default'), "\n";
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3573,17 +3777,11 @@ XXX
 
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BackgroundColor',-value=>'black',-size=>25,-placeholder=>'Background Color'), "\n";
-  print "<label for=\"BackgroundColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Background Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BackgroundColor','black','Background Color');
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'FillColor',-value=>'white',-size=>25,-placeholder=>'Fill Color'), "\n";
-  print "<label for=\"FillColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Fill Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('FillColor','white','Fill Color');
   print "</div>\n";
   print "</div>\n";
 
@@ -3599,6 +3797,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('effect','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -3722,8 +3921,9 @@ sub Header
 {
   my($title, @attributes) = @_;
 
-  my($cacheID, $magick, $name, $p, $path, $script, $sessionID, %tools,
-     $tooltype, $url);
+  my($author, $cacheID, $download_off, $has_image, $magick, $name, $p,
+     $page_title, $path, $script, $sessionID, %tools, $tools_off, $tooltype,
+     $url);
 
   #
   # Initialize tool types.
@@ -3754,49 +3954,204 @@ sub Header
   print $q->header(-charset=>'UTF-8',-expires=>$ExpireCache,
     -Referrer_Policy=>'same-origin',-X_Content_Type_Options=>'nosniff',
     @attributes), "\n";
-  print $q->start_html(
-    -meta=>{
-      'charset'=>'utf-8',
-      'viewport'=>'width=device-width, initial-scale=1, viewport-fit=cover'
-    },
-    -title=>$title,-author=>$ContactInfo,-encoding=>'UTF-8',
-    -class=>'bg-body text-body d-flex flex-column min-vh-100',
-    -style=>{
-      -src=>"$DocumentDirectory/assets/magick-css.php"
-    },
-    -head=>[
-      "<link rel=\"icon\" href=\"$DocumentDirectory/images/wand.png\"/>",
-      "<link rel=\"shortcut icon\" href=\"$DocumentDirectory/images/wand.ico\" type=\"image/x-icon\"/>",
-      "<link rel=\"preload\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" as=\"style\" crossorigin=\"anonymous\">",
-      "<link rel=\"stylesheet\" href=\"https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css\" crossorigin=\"anonymous\">",
-      "<script async src=\"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745\" crossorigin=\"anonymous\"></script>",
-      "<style>
-        html { scroll-behavior: smooth; }
-        body { padding-top: 4.5rem; }
-        .card { border: 1px solid var(--bs-border-color-translucent) !important; }
-        main table td { padding: 0.35rem 0.75rem 0.35rem 0; vertical-align: middle; }
-        main table td label { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; }
-        .sidebar-sticky { position: sticky; top: 5.5rem; }
-        #backToTopBtn {
-          position: fixed;
-          bottom: 1.5rem;
-          right: 1.5rem;
-          z-index: 1050;
-          width: 2.85rem;
-          height: 2.85rem;
-          opacity: 0;
-          visibility: hidden;
-          transform: translateY(10px);
-          transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
-        }
-        #backToTopBtn.show {
-          opacity: 1;
-          visibility: visible;
-          transform: translateY(0);
-        }
-      </style>"
-    ],
-  ), "\n";
+  $page_title=EscapeHTML($title);
+  $author=EscapeHTML(uri_escape($ContactInfo));
+  $has_image=IsWorkPath(Param('Path'));
+  $tools_off=$has_image ? '' : 'disabled';
+  $download_off=$has_image ? '' : 'disabled="disabled"';
+  print <<XXX;
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<title>$page_title</title>
+<link rev="made" href="mailto:$author" />
+<link rel="icon" href="$DocumentDirectory/images/wand.png"/>
+<link rel="shortcut icon" href="$DocumentDirectory/images/wand.ico" type="image/x-icon"/>
+<script>
+  function setTheme(theme) {
+    try { localStorage.setItem('theme', theme); } catch (e) {}
+    updateThemeIcon(theme);
+    document.documentElement.setAttribute('data-bs-theme', theme === 'auto' ? getSystemTheme() : theme);
+  }
+  function getSystemTheme() {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function updateThemeIcon(theme) {
+    const iconMap = {
+      light: '☀️',
+      dark: '🌙',
+      auto: '🌓'
+    };
+    const el = document.getElementById('currentThemeIcon');
+    if (el) el.textContent = iconMap[theme] || '🌓';
+  }
+  (function() {
+    // Runs before the first paint, so the page never flashes the wrong theme.
+    let savedTheme = 'auto';
+    try { savedTheme = localStorage.getItem('theme') || 'auto'; } catch (e) {}
+    document.documentElement.setAttribute('data-bs-theme', savedTheme === 'auto' ? getSystemTheme() : savedTheme);
+    document.addEventListener('DOMContentLoaded', () => updateThemeIcon(savedTheme));
+  })();
+</script>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/css/bootstrap.min.css" crossorigin="anonymous" />
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745" crossorigin="anonymous"></script>
+<style>
+  html { scroll-behavior: smooth; }
+  \@media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; }
+  }
+  body { padding-top: 4.5rem; }
+  .card { border: 1px solid var(--bs-border-color-translucent) !important; }
+  main { min-width: 0; }
+  main .card-body > p { max-width: 72ch; }
+  main .card-body.text-center > p { margin-left: auto; margin-right: auto; }
+  main table td { padding: 0.35rem 0.75rem 0.35rem 0; vertical-align: middle; }
+  main table td label { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+  .sidebar-sticky { position: sticky; top: 5.5rem; }
+
+  /* Help links: dotted underline; clickable inside a floating label once it has floated. */
+  .form-floating > label a, a.ms-help {
+    text-decoration: underline dotted !important;
+    text-underline-offset: 0.2em;
+    cursor: help;
+  }
+  .form-floating > .form-control:focus ~ label a,
+  .form-floating > .form-control:not(:placeholder-shown) ~ label a,
+  .form-floating > .form-select ~ label a { pointer-events: auto; }
+
+  /* Option grids (radio buttons and checkboxes shown as toggle buttons). */
+  .ms-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr));
+    gap: 0.5rem;
+  }
+  \@media (min-width: 576px) {
+    .ms-choices { grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); }
+  }
+  .ms-choices .btn {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-border-color: var(--bs-border-color);
+    --bs-btn-hover-color: var(--bs-body-color);
+    --bs-btn-hover-bg: var(--bs-tertiary-bg);
+    --bs-btn-hover-border-color: var(--bs-secondary-color);
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--bs-primary);
+    --bs-btn-active-border-color: var(--bs-primary);
+    --bs-btn-padding-y: 0.45rem;
+    --bs-btn-font-size: 0.9375rem;
+    text-align: left;
+  }
+  .ms-star { margin-left: 0.2em; opacity: 0.6; }
+  .ms-unused { opacity: 0.55; }
+  .ms-example { text-decoration: none; }
+
+  /* Color picker beside a color field. */
+  .input-group > .ms-color { flex: 0 0 3.25rem; width: 3.25rem; height: auto; padding: 0.5rem; }
+  .ms-color::-webkit-color-swatch-wrapper { padding: 0; }
+  .ms-color::-webkit-color-swatch { border: 1px solid var(--bs-border-color); border-radius: 0.25rem; }
+  .ms-color::-moz-color-swatch { border: 1px solid var(--bs-border-color); border-radius: 0.25rem; }
+  /* A value the picker cannot show (none, a pattern, ...) is struck through. */
+  .ms-color-unset::-webkit-color-swatch {
+    background: linear-gradient(to top right, transparent 46%, var(--bs-danger) 46% 54%, transparent 54%) var(--bs-body-bg) !important;
+  }
+  .ms-color-unset::-moz-color-swatch {
+    background: linear-gradient(to top right, transparent 46%, var(--bs-danger) 46% 54%, transparent 54%) var(--bs-body-bg) !important;
+  }
+  .ms-swatch {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.2em;
+    vertical-align: -0.125em;
+  }
+
+  /* Image canvas: a checkerboard shows through transparent pixels. */
+  .ms-canvas {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    line-height: 0;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background: repeating-conic-gradient(var(--bs-secondary-bg) 0% 25%, var(--bs-body-bg) 0% 50%) 50% / 20px 20px;
+  }
+  .ms-canvas input[type="image"], .ms-canvas img { display: block; max-width: 100%; height: auto; }
+  .ms-canvas input[type="image"] { cursor: crosshair; }
+  form.ms-busy .ms-canvas { opacity: 0.6; }
+  form.ms-busy .ms-canvas input[type="image"] { cursor: progress; }
+
+  /* Upload drop zone. */
+  .ms-dropzone {
+    padding: 1.5rem;
+    text-align: center;
+    border: 2px dashed var(--bs-border-color);
+    border-radius: var(--bs-border-radius-lg);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .ms-dropzone.ms-dragover { border-color: var(--bs-primary); background-color: var(--bs-primary-bg-subtle); }
+  .ms-dropzone.ms-too-large { border-color: var(--bs-danger); }
+  .ms-dropzone.ms-too-large [data-dropzone-status] { color: var(--bs-danger-text-emphasis); }
+  .ms-or {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    color: var(--bs-secondary-color);
+    font-size: 0.875rem;
+  }
+  .ms-or::before, .ms-or::after { content: ""; flex: 1; border-top: 1px solid var(--bs-border-color); }
+
+  /* Collapsible cards. */
+  details.ms-advanced > summary { cursor: pointer; list-style: none; }
+  details.ms-advanced > summary::-webkit-details-marker { display: none; }
+  details.ms-advanced > summary::before {
+    content: "";
+    display: inline-block;
+    width: 0.5em;
+    height: 0.5em;
+    margin-right: 0.75rem;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: translateY(-0.15em) rotate(-45deg);
+    transition: transform 0.15s ease;
+  }
+  details.ms-advanced[open] > summary::before { transform: translateY(-0.25em) rotate(45deg); }
+  details.ms-advanced:not([open]) > summary { border-radius: inherit; }
+
+  .ms-dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; }
+  .ms-figure { margin: 0; min-width: 0; text-align: center; }
+  .ms-figure img { max-width: 100%; height: auto; }
+
+  #backToTopBtn {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    z-index: 1050;
+    width: 2.85rem;
+    height: 2.85rem;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(10px);
+    transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
+  }
+  #backToTopBtn.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+  }
+</style>
+<link rel="stylesheet" type="text/css" href="$DocumentDirectory/assets/magick-css.php" />
+</head>
+<body id="top" class="bg-body text-body d-flex flex-column min-vh-100">
+<a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 p-2 bg-body rounded shadow" style="z-index: 1100;" href="#main">Skip to content</a>
+XXX
+  ;
   #
   # Everything interpolated into the page below is escaped here.
   #
@@ -3812,31 +4167,8 @@ sub Header
     $url.="$p=" . uri_escape(Param($p)) . ';' if length(Param($p));
   }
   $url=EscapeHTML($q->script_name . '?' . $url . 'Action=mogrify');
+  $NavURL=$url;
   print <<XXX;
-  <script>
-    function setTheme(theme) {
-      localStorage.setItem('theme', theme);
-      updateThemeIcon(theme);
-      document.documentElement.setAttribute('data-bs-theme', theme === 'auto' ? getSystemTheme() : theme);
-    }
-    function getSystemTheme() {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    function updateThemeIcon(theme) {
-      const iconMap = {
-        light: '☀️',
-        dark: '🌙',
-        auto: '🌓'
-      };
-      const el = document.getElementById('currentThemeIcon');
-      if (el) el.textContent = iconMap[theme] || '🌓';
-    }
-    (function() {
-      const savedTheme = localStorage.getItem('theme') || 'auto';
-      document.documentElement.setAttribute('data-bs-theme', savedTheme === 'auto' ? getSystemTheme() : savedTheme);
-      document.addEventListener('DOMContentLoaded', () => updateThemeIcon(savedTheme));
-    })();
-  </script>
   <nav class="navbar navbar-expand-md navbar-dark bg-dark fixed-top shadow-sm border-bottom border-secondary border-opacity-25">
   <div class="container-xl">
     <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="$DocumentDirectory/">
@@ -3850,41 +4182,41 @@ sub Header
     <div class="collapse navbar-collapse" id="magick-navbars">
       <ul class="navbar-nav me-auto mb-2 mb-md-0">
         <li class="nav-item ms-md-2 dropdown">
-          <a class="nav-link dropdown-toggle $tools{'View'} $tools{'Identify'}" href="#" id="view" data-bs-toggle="dropdown" aria-expanded="false">View</a>
+          <a class="nav-link dropdown-toggle $tools_off $tools{'View'} $tools{'Identify'}" href="#" id="view" data-bs-toggle="dropdown" aria-expanded="false">View</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="view">
-            <li><a class="dropdown-item" href="$url;ToolType=View">View</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Identify">Identify</a></li>
+            <li><a class="dropdown-item $tools{'View'}" href="$url;ToolType=View">View</a></li>
+            <li><a class="dropdown-item $tools{'Identify'}" href="$url;ToolType=Identify">Identify</a></li>
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle $tools{'Transform'} $tools{'Resize'}" href="#" id="transform" data-bs-toggle="dropdown" aria-expanded="false">Transform</a>
+          <a class="nav-link dropdown-toggle $tools_off $tools{'Transform'} $tools{'Resize'}" href="#" id="transform" data-bs-toggle="dropdown" aria-expanded="false">Transform</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="transform">
-            <li><a class="dropdown-item" href="$url;ToolType=Transform">Transform</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Resize">Resize</a></li>
+            <li><a class="dropdown-item $tools{'Transform'}" href="$url;ToolType=Transform">Transform</a></li>
+            <li><a class="dropdown-item $tools{'Resize'}" href="$url;ToolType=Resize">Resize</a></li>
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle $tools{'Effects'} $tools{'FX'} $tools{'Enhance'} $tools{'Colormap'}" href="#" id="effects" data-bs-toggle="dropdown" aria-expanded="false">Effects</a>
+          <a class="nav-link dropdown-toggle $tools_off $tools{'Effects'} $tools{'FX'} $tools{'Enhance'} $tools{'Colormap'}" href="#" id="effects" data-bs-toggle="dropdown" aria-expanded="false">Effects</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="effects">
-            <li><a class="dropdown-item" href="$url;ToolType=Effects">Effects</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=FX">F/X</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Enhance">Enhance</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Colormap">Colormap</a></li>
+            <li><a class="dropdown-item $tools{'Effects'}" href="$url;ToolType=Effects">Effects</a></li>
+            <li><a class="dropdown-item $tools{'FX'}" href="$url;ToolType=FX">F/X</a></li>
+            <li><a class="dropdown-item $tools{'Enhance'}" href="$url;ToolType=Enhance">Enhance</a></li>
+            <li><a class="dropdown-item $tools{'Colormap'}" href="$url;ToolType=Colormap">Colormap</a></li>
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle $tools{'Decorate'} $tools{'Annotate'} $tools{'Draw'}" href="#" id="decorate" data-bs-toggle="dropdown" aria-expanded="false">Decorate</a>
+          <a class="nav-link dropdown-toggle $tools_off $tools{'Decorate'} $tools{'Annotate'} $tools{'Draw'}" href="#" id="decorate" data-bs-toggle="dropdown" aria-expanded="false">Decorate</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="decorate">
-            <li><a class="dropdown-item" href="$url;ToolType=Decorate">Decorate</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Annotate">Annotate</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Draw">Draw</a></li>
+            <li><a class="dropdown-item $tools{'Decorate'}" href="$url;ToolType=Decorate">Decorate</a></li>
+            <li><a class="dropdown-item $tools{'Annotate'}" href="$url;ToolType=Annotate">Annotate</a></li>
+            <li><a class="dropdown-item $tools{'Draw'}" href="$url;ToolType=Draw">Draw</a></li>
           </ul>
         </li>
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle $tools{'Composite'} $tools{'Compare'}" href="#" id="composite" data-bs-toggle="dropdown" aria-expanded="false">Composite</a>
+          <a class="nav-link dropdown-toggle $tools_off $tools{'Composite'} $tools{'Compare'}" href="#" id="composite" data-bs-toggle="dropdown" aria-expanded="false">Composite</a>
           <ul class="dropdown-menu shadow border-0" aria-labelledby="composite">
-            <li><a class="dropdown-item" href="$url;ToolType=Composite">Composite</a></li>
-            <li><a class="dropdown-item" href="$url;ToolType=Compare">Compare</a></li>
+            <li><a class="dropdown-item $tools{'Composite'}" href="$url;ToolType=Composite">Composite</a></li>
+            <li><a class="dropdown-item $tools{'Compare'}" href="$url;ToolType=Compare">Compare</a></li>
           </ul>
         </li>
       </ul>
@@ -3896,7 +4228,7 @@ sub Header
           <input type="hidden" name="Name" value="$name" />
           <input type="hidden" name="Magick" value="$magick" />
           <input type="hidden" name="ToolType" value="Upload" />
-          <button class="btn btn-outline-light btn-sm fw-semibold px-3" type="submit">Upload</button>
+          <button class="btn btn-outline-light btn-sm fw-semibold px-3 text-nowrap" type="submit">New Image</button>
         </form>
         <form class="d-flex m-0" action="$script">
           <input type="hidden" name="Action" value="mogrify" />
@@ -3906,7 +4238,7 @@ sub Header
           <input type="hidden" name="Name" value="$name" />
           <input type="hidden" name="Magick" value="$magick" />
           <input type="hidden" name="ToolType" value="Download" />
-          <button class="btn btn-success btn-sm fw-semibold px-3" type="submit">Download</button>
+          <button class="btn btn-success btn-sm fw-semibold px-3" type="submit" $download_off>Download</button>
         </form>
         <div class="dropdown">
           <button class="btn btn-link nav-link dropdown-toggle px-2 text-light" type="button" id="themeDropdown" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Color theme">
@@ -3926,7 +4258,7 @@ sub Header
 <div class="container-xl px-3 px-md-4 pt-3 flex-grow-1">
   <div class="row g-4">
     <!-- Main Content Column -->
-    <main role="main" class="col-lg-9">
+    <main id="main" role="main" class="col-lg-9">
 XXX
   ;
 }
@@ -3956,7 +4288,7 @@ sub Identify
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-3">Image Information: <code>$filename</code></h5>
+    <h1 class="h5 fw-bold mb-3">Image Information: <code>$filename</code></h1>
     <div class="bg-body-tertiary rounded border p-3">
       <pre class="mb-0 overflow-auto text-body-secondary" style="max-height: 65vh;"><code>
 XXX
@@ -4201,8 +4533,8 @@ sub ResizeForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Resize Image</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Resize.html" target="help" class="text-decoration-none">resize</a> your image, specify dimensions and method (* requires parameter). Press <code>resize</code> to process.</p>
+    <h1 class="h5 fw-bold mb-2">Resize Image</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Resize.html" target="help" class="text-decoration-none">resize</a> your image, specify dimensions and method (* requires parameter). Press <strong>Resize</strong> to process.</p>
   </div>
 </div>
 XXX
@@ -4219,21 +4551,15 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Geometry',-size=>25,-value=>"$width" . 'x' . "$height",-placeholder=>'Image Size'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Geometry',-name=>'Geometry',-size=>25,-value=>"$width" . 'x' . "$height",-placeholder=>'Image Size'), "\n";
   print "<label for=\"Geometry\">Image Size</label>\n";
+  print "<div class=\"form-text\" id=\"Geometry-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Scaling Method</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Algorithm',-values=>@OptionTypes,-columns=>3,-default=>'resize *',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
+  print ChoiceGroup(type=>'radio',name=>'Algorithm',label=>"Scaling Method",
+    values=>$OptionTypes[0],default=>'resize *',target=>'Geometry',hints=>\%ResizeHints);
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'resize'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('resize');
   print "</div>\n";
   print "</div>\n";
 
@@ -4252,14 +4578,14 @@ XXX
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SupportFactor',-size=>25,-value=>'0.0',-placeholder=>'Support'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'SupportFactor',-name=>'SupportFactor',-size=>25,-value=>'0.0',-placeholder=>'Support'), "\n";
   print "<label for=\"SupportFactor\">Support</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BlurFactor',-size=>25,-value=>'1.0',-placeholder=>'Blur'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'BlurFactor',-name=>'BlurFactor',-size=>25,-value=>'1.0',-placeholder=>'Blur'), "\n";
   print "<label for=\"BlurFactor\">Blur</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4269,21 +4595,19 @@ XXX
   my @gravity_types=OptionList('gravity');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@gravity_types]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Gravity',-name=>'Gravity',-values=>[@gravity_types]), "\n";
   print "<label for=\"Gravity\">Gravity</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BackgroundColor',-value=>'none',-size=>25,-placeholder=>'Background Color'), "\n";
-  print "<label for=\"BackgroundColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Background Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BackgroundColor','none','Background Color');
   print "</div>\n";
   print "</div>\n";
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('resize','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -4374,18 +4698,65 @@ sub Trailer
 {
   my($display) = @_;
 
-  my($home, $load_average, $status_label, $url);
+  my($feedback, $load_average, $session, $status_class, $status_label);
 
+  #
+  # Thumbnails of the current image and the clipboard go at the top of the
+  # sidebar, where they stay in view beside the form being filled in.
+  #
+  $session='';
+  if ($display)
+    {
+      my($filename, $height, $image, $name, $path, $thumbnails, $url, $width);
+
+      $image=Image::Magick->new;
+      $thumbnails='';
+      $path="";
+      $path=Param('Path') if IsWorkPath(Param('Path'));
+      $filename="$path/MagickStudio.gif";
+      if (($path ne '') && (-e $filename))
+        {
+          ($width,$height)=$image->Ping("$filename" . '[0]');
+          $url=substr($path,length($DocumentRoot));
+          $name=EscapeHTML(Param('Name') . '.' . Param('Magick'));
+          $thumbnails.=<<XXX;
+            <figure class="ms-figure">
+              <a href="$NavURL;ToolType=View" title="View the image"><img alt="Current image thumbnail" src="$url/MagickStudio.gif" width="$width" height="$height" class="img-thumbnail shadow-sm" /></a>
+              <figcaption class="small text-body-secondary text-truncate mt-1">$name</figcaption>
+            </figure>
+XXX
+        }
+      $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
+        Param('SessionID') . '.gif';
+      if (-e $filename)
+        {
+          ($width,$height)=$image->Ping("$filename" . '[0]');
+          $url="$DocumentDirectory/clipboard/" . Param('SessionID') . '.gif';
+          $thumbnails.=<<XXX;
+            <figure class="ms-figure">
+              <img alt="Clipboard image thumbnail" src="$url" width="$width" height="$height" class="img-thumbnail shadow-sm" />
+              <figcaption class="small text-body-secondary mt-1">Clipboard</figcaption>
+            </figure>
+XXX
+        }
+      $session=<<XXX if length($thumbnails);
+        <div class="card shadow-sm mb-4">
+          <div class="card-header bg-body-tertiary fw-bold border-0 py-2 px-3 small">Your Image</div>
+          <div class="card-body p-3 d-flex flex-wrap justify-content-center align-items-start gap-3">
+$thumbnails          </div>
+        </div>
+XXX
+    }
   print <<XXX;
     </main>
 
     <!-- Sidebar Column -->
     <aside class="col-lg-3">
       <div class="sidebar-sticky">
-        <!-- Sponsor Card -->
+$session        <!-- Sponsor Card -->
         <div class="card im-card mb-4 overflow-hidden bg-gradient bg-primary bg-opacity-10 shadow-sm">
           <div class="card-body p-3 text-center">
-            <img src="https://imagemagick.org/image/wizard.jpg" alt="ImageMagick Wizard" class="rounded shadow-sm mb-3 img-fluid" style="max-height: 190px;">
+            <img src="https://imagemagick.org/image/wizard.jpg" alt="ImageMagick Wizard" class="rounded shadow-sm mb-3 img-fluid" style="max-height: 190px;" loading="lazy">
             <p class="small text-body-secondary mb-3">Help sustain the free Magick Online Studio service.</p>
             <a href="https://github.com/sponsors/ImageMagick" target="_blank" rel="noopener" class="btn btn-sm btn-dark w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
               ❤️ Sponsor
@@ -4411,67 +4782,41 @@ sub Trailer
 XXX
   ;
   #
-  # Display server health indicator and session thumbnails.
+  # Display the server health indicator.
   #
-  $url=$q->script_name;
   $load_average=GetLoadAverage();
-  $home="$DocumentDirectory/images/home-go.png";
+  $status_class="success";
   $status_label="Normal";
   if ($load_average >= (2*$LoadAverageThreshold/3))
     {
-      $home="$DocumentDirectory/images/home-stop.png";
+      $status_class="danger";
       $status_label="High Load";
     }
   elsif ($load_average >= ($LoadAverageThreshold/3))
     {
-      $home="$DocumentDirectory/images/home-caution.png";
+      $status_class="warning";
       $status_label="Moderate Load";
     }
+  #
+  # The comment form needs an image session, so offer it only when there is one.
+  #
+  $feedback='';
+  $feedback=<<XXX if length($NavURL) && IsWorkPath(Param('Path'));
+      <a href="$NavURL;ToolType=Comment" class="text-decoration-none">Feedback</a>
+      <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
+XXX
   print <<XXX;
   <footer class="mt-5 py-4 border-top bg-body-tertiary">
   <div class="container-xl text-center">
-XXX
-  ;
-  if ($display)
-    {
-      my($filename, $height, $image, $path, $url, $width);
-
-      #
-      # Display image and clipboard icon.
-      #
-      $image=Image::Magick->new;
-      $path="";
-      $path=Param('Path') if IsWorkPath(Param('Path'));
-      $filename="$path/MagickStudio.gif";
-      if (($path ne '') && (-e $filename))
-        {
-          ($width,$height)=$image->Ping("$filename" . '[0]');
-          $url=substr($path,length($DocumentRoot));
-          print "<div class=\"d-inline-block me-2 mb-3\">\n";
-          print "<img alt=\"Current image thumbnail\" title=\"Active Image\" src=\"$url/MagickStudio.gif\" ",
-            "border=\"0\" width=\"$width\" height=\"$height\" ",
-            "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
-        }
-      $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
-        Param('SessionID') . '.gif';
-      if (-e $filename)
-        {
-          ($width,$height)=$image->Ping("$filename" . '[0]');
-          print "<div class=\"d-inline-block mb-3\">\n";
-          print "<img alt=\"Clipboard image thumbnail\" title=\"Clipboard Image\" src=\"$DocumentDirectory/",
-            "clipboard/", Param('SessionID'), ".gif\" border=\"0\" ",
-            "width=\"$width\" height=\"$height\" ",
-            "class=\"img-thumbnail shadow-sm\"/>\n</div>\n";
-        }
-    }
-  print <<XXX;
     <div class="d-flex flex-wrap justify-content-center align-items-center gap-3 mb-2 small">
       <a href="#top" onclick="window.scrollTo({top: 0, behavior: 'smooth'}); return false;" class="text-decoration-none">Back to top</a>
-      <span class="text-body-tertiary">&bull;</span>
+      <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
+      <a href="https://imagemagick.org/" target="_blank" rel="noopener" class="text-decoration-none">Documentation</a>
+      <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
       <a href="https://github.com/ImageMagick/ImageMagick/discussions" target="_blank" rel="noopener" class="text-decoration-none">Community</a>
-      <span class="text-body-tertiary">&bull;</span>
-      <span class="text-body-secondary d-inline-flex align-items-center gap-1" title="Server Load: $load_average">
-        <img src="$home" alt="Server status: $status_label" width="14" height="14" />
+      <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
+$feedback      <span class="text-body-secondary d-inline-flex align-items-center gap-2" title="Server load: $load_average">
+        <span class="ms-dot bg-$status_class" aria-hidden="true"></span>
         <span>Status: $status_label</span>
       </span>
     </div>
@@ -4492,22 +4837,229 @@ XXX
 
   <!-- Javascript assets -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap\@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+XXX
+  ;
+  #
+  # Interface behavior.  Every feature below is an enhancement: with scripts
+  # disabled each form still submits exactly the same fields.
+  #
+  print <<'XXX';
   <script>
     (function() {
+      'use strict';
+      const each = (selector, fn, root) =>
+        Array.prototype.forEach.call((root || document).querySelectorAll(selector), fn);
+
+      // Back to top button.
       const backToTopBtn = document.getElementById('backToTopBtn');
-      if (!backToTopBtn) return;
-      const toggleVisibility = () => {
-        if (window.scrollY > 240) {
-          backToTopBtn.classList.add('show');
-        } else {
-          backToTopBtn.classList.remove('show');
-        }
-      };
-      window.addEventListener('scroll', toggleVisibility, { passive: true });
-      backToTopBtn.addEventListener('click', () => {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (backToTopBtn) {
+        const toggleVisibility = () => {
+          backToTopBtn.classList.toggle('show', window.scrollY > 240);
+        };
+        window.addEventListener('scroll', toggleVisibility, { passive: true });
+        backToTopBtn.addEventListener('click', () => {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+        toggleVisibility();
+      }
+
+      // Explain what the parameter means for the selected option.
+      each('.ms-choices[data-target]', (group) => {
+        const id = group.getAttribute('data-target');
+        const field = document.getElementById(id);
+        const hint = document.getElementById(id + '-hint');
+        if (!field || !hint) return;
+        const update = () => {
+          const choice = group.querySelector('input:checked');
+          hint.textContent = '';
+          if (!choice) return;
+          const uses = choice.getAttribute('data-param') === '1';
+          field.classList.toggle('ms-unused', !uses);
+          if (!uses) {
+            hint.textContent = 'Not used by the selected option.';
+            return;
+          }
+          const example = choice.getAttribute('data-example');
+          hint.appendChild(document.createTextNode(
+            choice.getAttribute('data-hint') || 'Required by the selected option.'));
+          if (!example) return;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-link btn-sm p-0 align-baseline font-monospace ms-example';
+          button.textContent = example;
+          button.title = 'Use this value';
+          button.addEventListener('click', () => {
+            field.value = example;
+            field.focus();
+          });
+          hint.appendChild(document.createTextNode(' Example: '));
+          hint.appendChild(button);
+        };
+        group.addEventListener('change', update);
+        if (field.form) field.form.addEventListener('reset', () => setTimeout(update, 0));
+        window.addEventListener('pageshow', update);
+        update();
       });
-      toggleVisibility();
+
+      // Keep each color picker in step with its text field.  ImageMagick
+      // accepts values a picker cannot show (none, rgba(...), ...), so the
+      // text field stays the source of truth.
+      const probe = document.createElement('canvas').getContext('2d');
+      const toHex = (value) => {
+        value = (value || '').trim();
+        if (!probe || !value) return null;
+        probe.fillStyle = '#000001';
+        probe.fillStyle = value;
+        const first = probe.fillStyle;
+        probe.fillStyle = '#000002';
+        probe.fillStyle = value;
+        return (first === probe.fillStyle) && /^#[0-9a-f]{6}$/i.test(first) ? first : null;
+      };
+      each('input[type="color"][data-color-for]', (picker) => {
+        const text = document.getElementById(picker.getAttribute('data-color-for'));
+        if (!text) return;
+        const sync = () => {
+          const hex = toHex(text.value);
+          picker.classList.toggle('ms-color-unset', !hex);
+          if (hex) picker.value = hex;
+        };
+        picker.addEventListener('input', () => {
+          text.value = picker.value;
+          picker.classList.remove('ms-color-unset');
+        });
+        text.addEventListener('input', sync);
+        if (text.form) text.form.addEventListener('reset', () => setTimeout(sync, 0));
+        window.addEventListener('pageshow', sync);
+        sync();
+      });
+
+      // Type to narrow a long list.  The selected entry always stays listed.
+      each('input[data-filter-for]', (box) => {
+        const list = document.getElementById(box.getAttribute('data-filter-for'));
+        if (!list) return;
+        const all = Array.prototype.slice.call(list.options);
+        box.addEventListener('input', () => {
+          const needle = box.value.trim().toLowerCase();
+          const chosen = all.filter((option) => option.selected);
+          while (list.firstChild) list.removeChild(list.firstChild);
+          all.forEach((option) => {
+            if (!needle || (chosen.indexOf(option) >= 0) ||
+                (option.text.toLowerCase().indexOf(needle) >= 0))
+              list.appendChild(option);
+          });
+          chosen.forEach((option) => { option.selected = true; });
+        });
+        box.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') event.preventDefault();
+        });
+      });
+
+      // Upload drop zone: accept a dropped file and warn about oversize files
+      // before they are uploaded.
+      each('.ms-dropzone', (zone) => {
+        const input = zone.querySelector('input[type="file"]');
+        const status = zone.querySelector('[data-dropzone-status]');
+        if (!input || !status) return;
+        const limit = parseInt(zone.getAttribute('data-max-bytes'), 10) || 0;
+        const describe = () => {
+          const file = input.files && input.files[0];
+          zone.classList.remove('ms-too-large');
+          status.textContent = '';
+          if (!file) return;
+          const size = file.size >= 1048576 ?
+            (file.size / 1048576).toFixed(1) + ' MB' :
+            Math.max(1, Math.round(file.size / 1024)) + ' KB';
+          if (limit && (file.size >= limit)) {
+            zone.classList.add('ms-too-large');
+            status.textContent = file.name + ' is ' + size +
+              ', which is over the upload limit. Choose a smaller file.';
+          } else {
+            status.textContent = file.name + ' (' + size + ') is ready to upload.';
+          }
+        };
+        ['dragenter', 'dragover'].forEach((name) => zone.addEventListener(name, (event) => {
+          event.preventDefault();
+          zone.classList.add('ms-dragover');
+        }));
+        zone.addEventListener('dragleave', (event) => {
+          if (!zone.contains(event.relatedTarget)) zone.classList.remove('ms-dragover');
+        });
+        zone.addEventListener('drop', (event) => {
+          event.preventDefault();
+          zone.classList.remove('ms-dragover');
+          const files = event.dataTransfer && event.dataTransfer.files;
+          if (!files || !files.length) return;
+          try { input.files = files; } catch (e) { return; }
+          describe();
+        });
+        input.addEventListener('change', describe);
+        window.addEventListener('pageshow', describe);
+      });
+
+      // The canvas is scaled down to fit narrow windows.  Report the click in
+      // image pixels rather than screen pixels so painting lands where the
+      // visitor clicked.
+      each('input[type="image"][data-natural-width]', (canvas) => {
+        canvas.addEventListener('click', (event) => {
+          const width = parseInt(canvas.getAttribute('data-natural-width'), 10);
+          const height = parseInt(canvas.getAttribute('data-natural-height'), 10);
+          const box = canvas.getBoundingClientRect();
+          if (!canvas.form || !width || !height || !box.width || !box.height) return;
+          if ((Math.abs(box.width - width) < 1) && (Math.abs(box.height - height) < 1)) return;
+          if (!event.clientX && !event.clientY) return;  // keyboard activation
+          event.preventDefault();
+          const clamp = (value, max) => Math.max(0, Math.min(max - 1, Math.floor(value)));
+          const point = {
+            x: clamp((event.clientX - box.left) * width / box.width, width),
+            y: clamp((event.clientY - box.top) * height / box.height, height)
+          };
+          Object.keys(point).forEach((axis) => {
+            const name = canvas.name + '.' + axis;
+            let field = canvas.form.elements[name];
+            if (!field) {
+              field = document.createElement('input');
+              field.type = 'hidden';
+              field.name = name;
+              canvas.form.appendChild(field);
+            }
+            field.value = point[axis];
+          });
+          if (canvas.form.requestSubmit) canvas.form.requestSubmit();
+          else canvas.form.submit();
+        });
+      });
+
+      // Show that a request is under way and ignore accidental double submits.
+      // The button is not disabled: a disabled button would drop its Action.
+      const release = (form) => {
+        form.removeAttribute('data-busy');
+        form.classList.remove('ms-busy');
+        each('button[aria-busy]', (button) => {
+          button.removeAttribute('aria-busy');
+          each('.spinner-border', (spinner) => button.removeChild(spinner), button);
+        }, form);
+      };
+      each('main form', (form) => {
+        form.addEventListener('submit', (event) => {
+          if (form.getAttribute('data-busy')) {
+            event.preventDefault();
+            return;
+          }
+          form.setAttribute('data-busy', '1');
+          form.classList.add('ms-busy');
+          const button = (event.submitter && (event.submitter.tagName === 'BUTTON')) ?
+            event.submitter : form.querySelector('button[type="submit"]');
+          if (button) {
+            const spinner = document.createElement('span');
+            spinner.className = 'spinner-border spinner-border-sm me-2';
+            spinner.setAttribute('aria-hidden', 'true');
+            button.insertBefore(spinner, button.firstChild);
+            button.setAttribute('aria-busy', 'true');
+          }
+          setTimeout(() => release(form), 30000);
+        });
+      });
+      window.addEventListener('pageshow', () => each('form[data-busy]', release));
     })();
   </script>
 XXX
@@ -4672,8 +5224,8 @@ sub TransformForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Transform Image</h5>
-    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Transform.html" target="help" class="text-decoration-none">transform</a> your image, specify the method and supply parameters if required (*). Press <code>transform</code> to continue.</p>
+    <h1 class="h5 fw-bold mb-2">Transform Image</h1>
+    <p class="text-secondary mb-0">To <a href="$DocumentDirectory/Transform.html" target="help" class="text-decoration-none">transform</a> your image, specify the method and supply parameters if required (*). Press <strong>Transform</strong> to continue.</p>
   </div>
 </div>
 XXX
@@ -4689,22 +5241,15 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-body p-4\">\n";
+  print ChoiceGroup(type=>'radio',name=>'Option',label=>"Choose Transform",
+    values=>$OptionTypes[0],default=>'trim',target=>'Parameter',hints=>\%TransformHints);
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Parameter',-size=>25,-placeholder=>'Parameter'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Parameter',-name=>'Parameter',-size=>25,-placeholder=>'Parameter'), "\n";
   print "<label for=\"Parameter\">Parameter</label>\n";
+  print "<div class=\"form-text\" id=\"Parameter-hint\" aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
-  print "<div class=\"mb-4\">\n";
-  print "<label class=\"fw-bold mb-2\">Choose Transform</label>\n";
-  print "<div class=\"row g-2\">\n";
-  print $q->radio_group(-name=>'Option',-values=>@OptionTypes,-columns=>3,-default=>'trim',-class=>'form-check-input'), "\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'transform'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('transform');
   print "</div>\n";
   print "</div>\n";
 
@@ -4715,7 +5260,7 @@ XXX
   
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Fuzz',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
   print "<label for=\"Fuzz\"><a href=\"$DocumentDirectory/Fuzz.html\" target=\"help\" class=\"text-decoration-none\">Fuzz</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4723,7 +5268,7 @@ XXX
   my @gravity_types=OptionList('gravity');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Gravity',-values=>[@gravity_types]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Gravity',-name=>'Gravity',-values=>[@gravity_types]), "\n";
   print "<label for=\"Gravity\">Gravity</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4731,7 +5276,7 @@ XXX
   my @colorspace_types=OptionList('colorspace');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Colorspace',-values=>[@colorspace_types],-default=>'sRGB'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Colorspace',-name=>'Colorspace',-values=>[@colorspace_types],-default=>'sRGB'), "\n";
   print "<label for=\"Colorspace\"><a href=\"$DocumentDirectory/Colorspace.html\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4741,16 +5286,13 @@ XXX
   my @layer_types=OptionList('layers');
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'LayerMethod',-values=>[@layer_types],-default=>'Optimize'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'LayerMethod',-name=>'LayerMethod',-values=>[@layer_types],-default=>'Optimize'), "\n";
   print "<label for=\"LayerMethod\">Layer Method</label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BackgroundColor',-value=>'none',-size=>25,-placeholder=>'Background Color'), "\n";
-  print "<label for=\"BackgroundColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Background Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BackgroundColor','none','Background Color');
   print "</div>\n";
   print "</div>\n";
 
@@ -4763,6 +5305,7 @@ XXX
 
   print "</div>\n";
   print "</div>\n";
+  print SubmitRow('transform','mb-4');
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -4970,7 +5513,7 @@ sub Upload
 #
 sub UploadForm
 {
-  my($action, $filename, $url, $version);
+  my($action, $bytes, $filename, $limit, $url, $version);
 
   #
   # Display input image form.
@@ -4983,8 +5526,8 @@ sub UploadForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h4 class="card-title fw-bold mb-3">Welcome to Magick Online Studio</h4>
-    <p class="card-text text-secondary lead">Select an image from your device or supply a URL. Adjust processing attributes below and click <span class="fw-bold">View</span> to start editing or converting.</p>
+    <h1 class="h4 card-title fw-bold mb-3">Welcome to Magick Online Studio</h1>
+    <p class="card-text text-secondary lead mb-0">Choose an image from your device or paste its URL, then press <span class="fw-bold">View Image</span> to start editing or converting.</p>
   </div>
 </div>
 XXX
@@ -4997,19 +5540,30 @@ XXX
   $version=Image::Magick::Q32->VERSION if !defined($version);
   $version=Image::Magick::Q32HDRI->VERSION if !defined($version);
   $action=$url . "?CacheID=" . Param('CacheID') .  ";Action=view";
+  $limit=sprintf('%.0f MB',$MaxFilesize/1024);
+  $bytes=1024*$MaxFilesize;
   print $q->start_multipart_form(-action=>$action,-method=>'POST');
   print $q->hidden(-name=>'SessionID'), "\n";
-  
-  print "<div class=\"card shadow-sm border-0 mb-4\">\n";
-  print "<div class=\"card-body p-4\">\n";
-  print "<div class=\"mb-3\">\n";
-  print "<label class=\"form-label fw-bold\"><a href=\"$DocumentDirectory/Filename.html\" target=\"help\" class=\"text-decoration-none\">Filename</a></label>\n";
-  print $q->filefield(-class=>'form-control',-name=>'File',-size=>50,-maxlength=>1024), "\n";
+  print <<XXX;
+<div class="card shadow-sm border-0 mb-4">
+  <div class="card-body p-4">
+    <div class="ms-dropzone mb-3" data-max-bytes="$bytes">
+      <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="text-primary mb-2" aria-hidden="true">
+        <path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+      </svg>
+      <label for="File" class="d-block fw-semibold mb-1">Choose an image, or drop one here</label>
+      <p class="small text-body-secondary mb-3">Most image formats are accepted, up to $limit. <a href="$DocumentDirectory/Filename.html" target="help" class="ms-help">About filenames</a></p>
+XXX
+  ;
+  print $q->filefield(-class=>'form-control mx-auto',-id=>'File',-name=>'File',-size=>50,-maxlength=>1024,-style=>'max-width: 30rem;'), "\n";
+  print "<div class=\"small mt-2\" data-dropzone-status aria-live=\"polite\"></div>\n";
   print "</div>\n";
 
+  print "<div class=\"ms-or\">or</div>\n";
   print "<div class=\"form-floating mb-3\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'URL',-size=>50,-placeholder=>'URL'), "\n";
-  print "<label for=\"URL\"><a href=\"$DocumentDirectory/URL.html\" target=\"help\" class=\"text-decoration-none\">URL</a></label>\n";
+  print $q->textfield(-class=>'form-control',-id=>'URL',-name=>'URL',-size=>50,-placeholder=>'URL',-inputmode=>'url',-autocapitalize=>'off',-autocomplete=>'off',-spellcheck=>'false'), "\n";
+  print "<label for=\"URL\"><a href=\"$DocumentDirectory/URL.html\" target=\"help\" class=\"text-decoration-none\">Image URL</a></label>\n";
+  print "<div class=\"form-text\">A web address that begins with http:// or https://. End it with a slash to fetch every image in that directory.</div>\n";
   print "</div>\n";
 
   $filename=$DocumentRoot . $DocumentDirectory . '/clipboard/' .
@@ -5021,18 +5575,91 @@ XXX
       print "</div>\n";
     }
 
-  print "<div class=\"d-flex gap-2 pt-2\">\n";
-  print $q->submit(-name=>'Action',-class=>'btn btn-primary px-4 py-2 fw-semibold shadow-sm',-value=>'view'), "\n";
-  print $q->reset(-name=>'reset',-class=>'btn btn-outline-secondary px-4 py-2',-value=>'Reset Form'), "\n";
-  print "</div>\n";
+  print SubmitRow('view');
   print "</div>\n";
   print "</div>\n";
 
   print <<XXX;
 <div class="alert alert-secondary shadow-sm border-0 mb-4">
-  An example <a href="$url?URL=@{[ uri_escape($ExampleImage) ]};Action=view" class="alert-link">image</a> is available to explore features of <code>Magick Online Studio</code>, version $version.
+  New here? <a href="$url?URL=@{[ uri_escape($ExampleImage) ]};Action=view" class="alert-link">Try the example image</a> to explore the features of <code>Magick Online Studio</code>, version $version.
 </div>
 
+<details class="card shadow-sm border-0 mb-4 ms-advanced">
+  <summary class="card-header bg-body-tertiary fw-bold border-0 py-3 px-4">Advanced Upload Options</summary>
+  <div class="card-body p-4">
+    <p class="text-secondary mb-4">Optional settings for selecting frames or reading raw formats (RGB, GRAY). To generate an image instead of uploading one, choose a Format such as <code>xc</code>, <code>gradient</code>, or <code>plasma</code> and describe it in Meta.</p>
+XXX
+  ;
+  print "<div class=\"row g-3 mb-3\">\n";
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->textfield(-class=>'form-control',-id=>'SizeGeometry',-name=>'SizeGeometry',-size=>25,-value=>'320x240',-placeholder=>'Size'), "\n";
+  print "<label for=\"SizeGeometry\"><a href=\"$DocumentDirectory/Size.html\" target=\"help\" class=\"text-decoration-none\">Size</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Format',-name=>'Format',-values=>[@UploadTypes]), "\n";
+  print "<label for=\"Format\"><a href=\"$DocumentDirectory/Format.html\" target=\"help\" class=\"text-decoration-none\">Format</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  my @interlace_types=OptionList('interlace');
+  print "<div class=\"row g-3 mb-3\">\n";
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->textfield(-class=>'form-control',-id=>'Meta',-name=>'Meta',-size=>25,-value=>'white',-placeholder=>'Meta'), "\n";
+  print "<label for=\"Meta\"><a href=\"$DocumentDirectory/Meta.html\" target=\"help\" class=\"text-decoration-none\">Meta</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Interlace',-name=>'Interlace',-values=>[@interlace_types],-default=>'None'), "\n";
+  print "<label for=\"Interlace\"><a href=\"$DocumentDirectory/Interlace.html\" target=\"help\" class=\"text-decoration-none\">Interlace</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  my @channels=OptionList('channel');
+  print "<div class=\"row g-3 mb-3\">\n";
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->textfield(-class=>'form-control',-id=>'Scene',-name=>'Scene',-size=>25,-placeholder=>'Scene'), "\n";
+  print "<label for=\"Scene\"><a href=\"$DocumentDirectory/Scene.html\" target=\"help\" class=\"text-decoration-none\">Scene</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Channel',-name=>'Channel',-values=>[@channels],-default=>'All'), "\n";
+  print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "<div class=\"row g-3\">\n";
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->textfield(-class=>'form-control',-id=>'Passphrase',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase',-autocomplete=>'off'), "\n";
+  print "<label for=\"Passphrase\"><a href=\"$DocumentDirectory/Passphrase.html\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "<div class=\"col-md-6\">\n";
+  print "<div class=\"form-floating\">\n";
+  print $q->textfield(-class=>'form-control',-id=>'Density',-name=>'Density',-size=>8,-value=>90,-placeholder=>'Density'), "\n";
+  print "<label for=\"Density\">Density</label>\n";
+  print "</div>\n";
+  print "</div>\n";
+  print "</div>\n";
+
+  print "</div>\n";
+  print "</details>\n";
+
+  print <<XXX;
 <div class="row g-4 mb-4">
   <div class="col-md-6">
     <div class="card shadow-sm border-0 h-100">
@@ -5051,81 +5678,8 @@ XXX
     </div>
   </div>
 </div>
-
-<div class="card shadow-sm border-0 mb-4">
-  <div class="card-header bg-body-tertiary fw-bold border-0 py-3 px-4">Upload Properties</div>
-  <div class="card-body p-4">
-    <p class="text-secondary mb-4">Optional parameters for frame selection or raw formats (RGB, GRAY).</p>
 XXX
   ;
-  print "<div class=\"row g-3 mb-3\">\n";
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'SizeGeometry',-size=>25,-value=>'320x240',-placeholder=>'Size'), "\n";
-  print "<label for=\"SizeGeometry\"><a href=\"$DocumentDirectory/Size.html\" target=\"help\" class=\"text-decoration-none\">Size</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Format',-values=>[@UploadTypes]), "\n";
-  print "<label for=\"Format\"><a href=\"$DocumentDirectory/Format.html\" target=\"help\" class=\"text-decoration-none\">Format</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  my @interlace_types=OptionList('interlace');
-  print "<div class=\"row g-3 mb-3\">\n";
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Meta',-size=>25,-value=>'white',-placeholder=>'Meta'), "\n";
-  print "<label for=\"Meta\"><a href=\"$DocumentDirectory/Meta.html\" target=\"help\" class=\"text-decoration-none\">Meta</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Interlace',-values=>[@interlace_types],-default=>'None'), "\n";
-  print "<label for=\"Interlace\"><a href=\"$DocumentDirectory/Interlace.html\" target=\"help\" class=\"text-decoration-none\">Interlace</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  my @channels=OptionList('channel');
-  print "<div class=\"row g-3 mb-3\">\n";
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Scene',-size=>25,-placeholder=>'Scene'), "\n";
-  print "<label for=\"Scene\"><a href=\"$DocumentDirectory/Scene.html\" target=\"help\" class=\"text-decoration-none\">Scene</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Channel',-values=>[@channels],-default=>'All'), "\n";
-  print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"row g-3\">\n";
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase'), "\n";
-  print "<label for=\"Passphrase\"><a href=\"$DocumentDirectory/Passphrase.html\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Density',-size=>8,-value=>90,-placeholder=>'Density'), "\n";
-  print "<label for=\"Density\">Density</label>\n";
-  print "</div>\n";
-  print "</div>\n";
-  print "</div>\n";
-
-  print "</div>\n";
-  print "</div>\n";
   print $q->end_form, "\n";
   Trailer(1);
 }
@@ -5257,8 +5811,8 @@ sub ViewForm
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
-    <h5 class="fw-bold mb-2">Image Canvas</h5>
-    <p class="text-secondary mb-0">Select navigation tabs above to edit, transform, or save your image. Click directly on the canvas to paint using the parameters below. See <a href="https://imagemagick.org/" class="text-decoration-none">ImageMagick</a> for documentation.</p>
+    <h1 class="h5 fw-bold mb-2">Image Canvas</h1>
+    <p class="text-secondary mb-0">Use the menus above to edit, transform, or save your image. Click the image to read the color of a pixel, or choose a paint type below and click to paint. See <a href="https://imagemagick.org/">ImageMagick</a> for documentation.</p>
   </div>
 </div>
 XXX
@@ -5274,17 +5828,28 @@ XXX
   
   print "<div class=\"card shadow-sm border-0 mb-4 text-center\">\n";
   print "<div class=\"card-body p-3\">\n";
-  print $q->image_button(-class=>'img-fluid rounded border shadow-sm mx-auto d-block',-name=>$basename,
-    -src=>"$url/$basename.$format",-border=>0,-width=>$width,-height=>$height,
-    -style=>"cursor:crosshair"), "\n";
-  
+  #
+  # The canvas is an image button: a click submits its coordinates.  Trailer()
+  # corrects them when the browser has scaled the image to fit the window.
+  #
+  print "<div><div class=\"ms-canvas shadow-sm\">\n";
+  print "<input type=\"image\" name=\"$basename\" src=\"$url/$basename.$format\" ",
+    "width=\"$width\" height=\"$height\" ",
+    "alt=\"$basename: click to read the color of a pixel or to paint\" ",
+    "data-natural-width=\"$width\" data-natural-height=\"$height\" />\n";
+  print "</div></div>\n";
+  print "<div class=\"small text-body-secondary mt-2\">$basename.",
+    EscapeHTML(Param('Magick')), " &middot; $width &times; $height pixels",
+    ($#$coalesce > 0 ? ' &middot; ' . ($#$coalesce+1) . ' frames' : ''),
+    "</div>\n";
+
   if (defined(Param("$basename.x")) || defined(Param("$basename.y")))
     {
       my $width=$coalesce->Get('columns');
       my $height=$coalesce->Get('rows');
       my $x=Param("$basename.x");
       my $y=Param("$basename.y");
-      print "<div class=\"bg-body-tertiary rounded border p-2 mt-3 d-inline-block text-start small\"><samp>$x,$y: ";
+      print "<div class=\"bg-body-tertiary rounded border p-2 mt-3 d-inline-block text-start small\"><samp>", int($x), ",", int($y), ": ";
       my $page=$coalesce->Get('page');
       if ($page =~ /(\d+\.*\d*)x(\d+\.*\d*)\+(\d+\.*\d*)\+(\d+\.*\d*)/)
         {
@@ -5299,6 +5864,8 @@ XXX
       $green=100.0*$green/(Image::Magick->QuantumRange);
       $blue=100.0*$blue/(Image::Magick->QuantumRange);
       $alpha=1.0-1.0*$alpha/(Image::Magick->QuantumRange);
+      printf("<span class=\"ms-swatch me-1\" style=\"background:rgb(%.2f%%,%.2f%%,%.2f%%)\"></span>",
+        $red,$green,$blue);
       print $coalesce->QueryColorname("rgba($red,$green,$blue,$alpha%)");
       my $depth=$coalesce->Get('depth');
       my $matte=$coalesce->Get('matte');
@@ -5340,10 +5907,11 @@ XXX
   print "<div class=\"card shadow-sm border-0 mb-4\">\n";
   print "<div class=\"card-header bg-body-tertiary fw-bold border-0 py-3 px-4\">Paint Properties</div>\n";
   print "<div class=\"card-body p-4\">\n";
+  print "<p class=\"text-secondary small mb-3\">These settings take effect the next time you click the image. While the paint type is None, a click only reports the color of the pixel.</p>\n";
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
+  print $q->textfield(-class=>'form-control',-id=>'Fuzz',-name=>'Fuzz',-size=>25,-value=>'0%',-placeholder=>'Fuzz'), "\n";
   print "<label for=\"Fuzz\"><a href=\"$DocumentDirectory/Fuzz.html\" target=\"help\" class=\"text-decoration-none\">Fuzz</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -5351,14 +5919,14 @@ XXX
   my @method_types=OptionList('method');
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Method',-values=>[@method_types]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Method',-name=>'Method',-values=>[@method_types]), "\n";
   print "<label for=\"Method\"><a href=\"$DocumentDirectory/Paint.html\" target=\"help\" class=\"text-decoration-none\">Method</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-name=>'Primitive',-values=>[@PrimitiveTypes]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'Primitive',-name=>'Primitive',-values=>[@PrimitiveTypes]), "\n";
   print "<label for=\"Primitive\"><a href=\"$DocumentDirectory/Paint.html\" target=\"help\" class=\"text-decoration-none\">Paint Type</a></label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -5366,17 +5934,11 @@ XXX
 
   print "<div class=\"row g-3\">\n";
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'Color',-value=>'none',-size=>25,-placeholder=>'Fill Color'), "\n";
-  print "<label for=\"Color\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Fill Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('Color','none','Fill Color');
   print "</div>\n";
 
   print "<div class=\"col-md-6\">\n";
-  print "<div class=\"form-floating\">\n";
-  print $q->textfield(-class=>'form-control',-name=>'BorderColor',-value=>'none',-size=>25,-placeholder=>'Border Color'), "\n";
-  print "<label for=\"BorderColor\"><a href=\"$DocumentDirectory/Color.html\" target=\"help\" class=\"text-decoration-none\">Border Color</a></label>\n";
-  print "</div>\n";
+  print ColorField('BorderColor','none','Border Color');
   print "</div>\n";
   print "</div>\n";
 

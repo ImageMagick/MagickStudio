@@ -4810,7 +4810,6 @@ XXX
   <footer class="mt-5 py-4 border-top bg-body-tertiary">
   <div class="container-xl text-center">
     <div class="d-flex flex-wrap justify-content-center align-items-center gap-3 mb-2 small">
-      <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
       <a href="https://imagemagick.org/" target="_blank" rel="noopener" class="text-decoration-none">Documentation</a>
       <span class="text-body-tertiary" aria-hidden="true">&bull;</span>
       <a href="https://github.com/ImageMagick/MagickStudio/discussions" target="_blank" rel="noopener" class="text-decoration-none">Community</a>

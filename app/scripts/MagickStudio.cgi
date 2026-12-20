@@ -93,8 +93,8 @@ our($AllowPrivateURLs, $ContactInfo, $Debug, $DefaultFont, $DocumentDirectory,
     $MaxImageExtent, $MaxRequests, $MaxWorkFiles, $MinExpireAge,
     $RateLimitWindow, $RateLimitMaxHits, $RateLimitShareFile,
     $RateLimitLockFile, $RateLimitCacheSize, $RateLimitPageSize,
-    $RateLimitIPv6Prefix, $RedirectURL, $RequestTimeout, $SponsorIcon,
-    $SponsorURL, $Timeout);
+    $RateLimitIPv6Prefix, $RequestTimeout, $SponsorIcon, $SponsorURL,
+    $Timeout);
 
 #
 # Tools a request may select.  ToolType is also part of the session state
@@ -1261,7 +1261,8 @@ sub CheckStudioStatus
   $refresh_rate=int($load_average);
   $url=$q->self_url . "&Action=" . uri_escape("$action");
   Header("Please Stand By...",-refresh=>"$refresh_rate; URL=$url",
-    -status=>'503 Service Unavailable');
+    -status=>'503 Service Unavailable',-Retry_After=>$refresh_rate,
+    -Cache_Control=>'no-store');
   print <<XXX;
 <div class="alert alert-danger shadow-sm border-0 p-4 mb-4" role="alert">
   <h4 class="alert-heading fw-bold mb-2">Server Busy</h4>
@@ -3879,13 +3880,16 @@ sub GetLoadAverage
 
 #
 # Bail out immediately (no sleeping, no further work) when the server load
-# exceeds the threshold.  The client is redirected and the FastCGI worker is
-# freed for the next request.
+# exceeds the threshold.  The client gets a 503 with a Retry-After header (so
+# browsers, crawlers, and monitors know the condition is temporary) and the
+# FastCGI worker is freed for the next request.
 #
 sub ExitIfBusy
 {
   return unless GetLoadAverage() > $LoadAverageThreshold;
   $!=0;
+  Header('Server is too busy',-status=>'503 Service Unavailable',
+    -Retry_After=>60,-Cache_Control=>'no-store') unless $header;
   Error('Server is too busy','try again later');
   die "FCGI_DONE\n";
 }

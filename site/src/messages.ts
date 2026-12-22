@@ -1,6 +1,8 @@
 // Copyright @ 1999 ImageMagick Studio LLC, a non-profit organization
 // dedicated to making software imaging solutions freely available.
 
+import type { MagickFormat } from '@imagemagick/magick-wasm'
+
 export type PaintType = 'None' | 'Color' | 'Matte'
 
 export interface PaintOptions {
@@ -35,6 +37,11 @@ export interface ResizeOptions {
     background: string
 }
 
+export interface DownloadOptions {
+    format: string
+    quality: number
+}
+
 export type WorkerRequest =
     | { id: number, type: 'initialize' }
     | { id: number, type: 'load', data: Uint8Array, name: string }
@@ -42,7 +49,7 @@ export type WorkerRequest =
     | { id: number, type: 'paint', options: PaintOptions }
     | { id: number, type: 'resize', options: ResizeOptions }
     | { id: number, type: 'identify' }
-    | { id: number, type: 'download' }
+    | { id: number, type: 'download', options: DownloadOptions }
 
 export interface ImageView {
     data: Uint8Array
@@ -50,12 +57,15 @@ export interface ImageView {
     width: number
     height: number
     title: string
+    format: MagickFormat
+    quality: number
 }
 
 export interface InitializeResult {
     version: string
     delegates: string
     paintMethods: string[]
+    formats: string[]
 }
 
 export interface IdentifyResult {

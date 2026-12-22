@@ -6,13 +6,14 @@ import '../../app/assets/magick-template.css'
 import 'bootstrap'
 
 import { renderDocker } from './pages/docker'
+import { renderDownload } from './pages/download'
 import { renderIdentify } from './pages/identify'
 import { renderResize } from './pages/resize'
 import { renderUnavailable } from './pages/unavailable'
 import { renderUpload } from './pages/upload'
 import { renderView } from './pages/view'
 import { studio } from './studio'
-import { busy, clearStatus, errorMessage, showStatus } from './ui'
+import { clearStatus, errorMessage, showStatus } from './ui'
 
 const unavailableTools: Record<string, string> = {
     transform: 'Transform',
@@ -68,6 +69,8 @@ async function render() {
     try {
         if (route === 'view')
             await renderView(container)
+        else if (route === 'download')
+            await renderDownload(container)
         else if (route === 'identify')
             await renderIdentify(container)
         else if (route === 'resize')
@@ -96,14 +99,6 @@ setTheme(savedTheme())
 document.getElementById('backToTop')?.addEventListener('click', event => {
     event.preventDefault()
     window.scrollTo(0, 0)
-})
-
-document.getElementById('download')?.addEventListener('click', () => {
-    if (studio.current === undefined) {
-        showStatus('Please upload an image first.')
-        return
-    }
-    void busy('Preparing your download…', () => studio.download())
 })
 
 window.addEventListener('hashchange', () => void render())

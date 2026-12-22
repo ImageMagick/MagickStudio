@@ -34,11 +34,6 @@ Remove an item when it is done.
 - [ ] Composite (requires a second image/clipboard)
 - [ ] Compare (requires a second image/clipboard)
 
-## Download
-
-- [ ] Add the Download page with the output format and quality options instead of
-      directly saving the image in its original format.
-
 ## Help pages
 
 - [ ] Remove or replace the comment links to `scripts/MagickStudio.cgi` in the shared

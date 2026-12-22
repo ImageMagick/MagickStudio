@@ -3,7 +3,7 @@
 
 import MagickWorker from './magick.worker?worker'
 
-import type { DownloadResult, IdentifyResult, ImageView, InitializeResult, PaintOptions, ResizeOptions, WorkerRequest, WorkerResponse } from './messages'
+import type { DownloadOptions, DownloadResult, IdentifyResult, ImageView, InitializeResult, PaintOptions, ResizeOptions, WorkerRequest, WorkerResponse } from './messages'
 
 type Request = WorkerRequest extends infer T ? T extends { id: number } ? Omit<T, 'id'> : never : never
 
@@ -12,6 +12,8 @@ export interface CurrentImage {
     width: number
     height: number
     title: string
+    format: string
+    quality: number
 }
 
 const worker = new MagickWorker()
@@ -49,6 +51,8 @@ function setCurrent(view: ImageView): CurrentImage {
         width: view.width,
         height: view.height,
         title: view.title,
+        format: view.format,
+        quality: view.quality,
     }
     document.title = view.title
     return current
@@ -101,8 +105,8 @@ export const studio = {
         return send<IdentifyResult>({ type: 'identify' })
     },
 
-    async download(): Promise<void> {
-        const result = await send<DownloadResult>({ type: 'download' })
+    async download(options: DownloadOptions): Promise<void> {
+        const result = await send<DownloadResult>({ type: 'download', options })
         const url = URL.createObjectURL(new Blob([result.data as BlobPart], { type: result.mimeType }))
         const link = document.createElement('a')
         link.href = url

@@ -22,7 +22,7 @@ import {
     type IMagickImageCollection,
 } from '@imagemagick/magick-wasm'
 
-import type { DownloadResult, IdentifyResult, ImageView, InitializeResult, PaintOptions, ResizeOptions, WorkerRequest, WorkerResponse } from './messages'
+import type { DownloadOptions, DownloadResult, IdentifyResult, ImageView, InitializeResult, PaintOptions, ResizeOptions, WorkerRequest, WorkerResponse } from './messages'
 
 interface StudioImage {
     images: IMagickImageCollection
@@ -52,10 +52,15 @@ function formatInfo(format: MagickFormat) {
 
 async function initialize(): Promise<InitializeResult> {
     await initializeImageMagickx64(new URL(wasmUrl, self.location.href))
+    const formats = [...new Set(Magick.supportedFormats
+        .filter(info => info.supportsWriting)
+        .map(info => info.format))]
+        .sort((left, right) => left.localeCompare(right))
     return {
         version: Magick.imageMagickVersion,
         delegates: Magick.delegates,
         paintMethods,
+        formats,
     }
 }
 
@@ -97,6 +102,8 @@ function view(): ImageView {
             width,
             height,
             title,
+            format: images[0].format,
+            quality: images[0].quality,
         }
     })
 }
@@ -261,19 +268,31 @@ function identify(): IdentifyResult {
     return { fileName, text }
 }
 
-function download(): DownloadResult {
-    const { images, name, format } = requireImage()
-    const info = formatInfo(format)
-    const outputFormat = info?.supportsWriting ? format : MagickFormat.Png
-    const outputInfo = outputFormat === format ? info : formatInfo(outputFormat)
-    const data = images.length > 1 && outputInfo?.supportsMultipleFrames
-        ? images.write(outputFormat, bytes => bytes.slice())
-        : images[0].write(outputFormat, bytes => bytes.slice())
-    return {
-        data,
-        fileName: `${name}.${outputFormat.toLowerCase()}`,
-        mimeType: outputInfo?.mimeType ?? 'application/octet-stream',
-    }
+function download(options: DownloadOptions): DownloadResult {
+    const { images, name } = requireImage()
+    const outputFormat = MagickFormat[options.format as keyof typeof MagickFormat] as MagickFormat | undefined
+    if (outputFormat === undefined || !formatInfo(outputFormat)?.supportsWriting)
+        throw new Error(`Unsupported output format: ${options.format}`)
+    if (!Number.isInteger(options.quality) || options.quality < 1 || options.quality > 100)
+        throw new Error(`Invalid quality: ${options.quality}`)
+    const outputInfo = formatInfo(outputFormat)
+    return images.clone(cloned => {
+        for (const image of cloned) {
+            image.format = outputFormat
+            image.quality = options.quality
+        }
+        const data = cloned.length > 1 && outputInfo?.supportsMultipleFrames
+            ? cloned.write(outputFormat, bytes => bytes.slice())
+            : cloned[0].write(outputFormat, bytes => bytes.slice())
+        const extension = outputFormat === MagickFormat.Jpeg || outputFormat === MagickFormat.Jpg
+            ? 'jpg'
+            : outputFormat.toLowerCase()
+        return {
+            data,
+            fileName: `${name}.${extension}`,
+            mimeType: outputInfo?.mimeType ?? 'application/octet-stream',
+        }
+    })
 }
 
 async function handle(request: WorkerRequest): Promise<unknown> {
@@ -291,7 +310,7 @@ async function handle(request: WorkerRequest): Promise<unknown> {
         case 'identify':
             return identify()
         case 'download':
-            return download()
+            return download(request.options)
     }
 }
 

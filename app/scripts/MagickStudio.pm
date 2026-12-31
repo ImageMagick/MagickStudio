@@ -4,7 +4,7 @@ use warnings;
 our $AllowPrivateURLs = 0;  # allow image/font URLs and FTP uploads to reach private, loopback, or link-local addresses
 our $ContactInfo = 'magick-users@imagemagick.org';
 our $Debug = undef;  # no debugging by default
-our $DefaultFont = "sans-serif";
+our $DefaultFont = "helvetica";
 our $DocumentDirectory = '';  # relative to server root
 our $DocumentRoot = '/var/www/html/MagickStudio';  # server root
 our $ExampleImage = 'https://imagemagick.org/image/showcase/boat.jpg';

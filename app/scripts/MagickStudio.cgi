@@ -258,6 +258,7 @@ my %EffectHints=
   'median filter *'=>['Width x height of the neighborhood.','3x3'],
   'mode *'=>['Width x height of the neighborhood.','3x3'],
   'motion blur *'=>['Radius x sigma + angle in degrees.','0x8+45'],
+  'range threshold *'=>['Low black, low white, high white, high black.','10%,20%,80%,90%'],
   'reduce noise *'=>['Width x height of the neighborhood.','3x3'],
   'rotational blur *'=>['Angle in degrees.','10'],
   'selective blur *'=>['Radius x sigma + contrast threshold.','0x4+10%'],
@@ -306,6 +307,7 @@ my %EnhanceHints=
   'hue *'=>['Percentage; 100 leaves the image unchanged.','120'],
   'level *'=>['Black point, white point, gamma.','10%,90%,1.0'],
   'linear-stretch *'=>['Black point x white point.','2%x1%'],
+  'retinex *'=>['Contrast x brightness + largest blur (16 to 250) + number of blurs (1 to 8). Best suited to dark, hazy, or low contrast photos.','1x1+240+3'],
   'saturation *'=>['Percentage; 100 leaves the image unchanged.','130'],
   'sigmoidal-contrast *'=>['Contrast x mid-point.','3x50%']
 );
@@ -451,7 +453,7 @@ sub ChoiceGroup
 # The option, font, and format lists never change while a worker is alive, so
 # query ImageMagick once per worker rather than once per form.
 #
-my(%OptionCache, @FontCache, @FormatCache, $GuidedFilter);
+my(%OptionCache, @FontCache, @FormatCache, $GuidedFilter, $Retinex);
 
 sub OptionList
 {
@@ -491,6 +493,16 @@ sub HasGuidedFilter
   $GuidedFilter=(Image::Magick->new->can('GuidedFilter') ? 1 : 0)
     unless defined($GuidedFilter);
   return($GuidedFilter);
+}
+
+#
+# True if this ImageMagick release provides the multiscale retinex.
+#
+sub HasRetinex
+{
+  $Retinex=(Image::Magick->new->can('Retinex') ? 1 : 0)
+    unless defined($Retinex);
+  return($Retinex);
 }
 
 #
@@ -647,9 +659,26 @@ sub CheckImageArea
 {
   my($geometry) = @_;
 
-  return unless defined($geometry) && ($geometry =~ /(\d+)\D*(\d*)/);
+  my($height, $width);
+
+  return unless defined($geometry);
+  #
+  # ImageMagick accepts reals and exponents (1e4x1e4), and either dimension may
+  # be absent or zero.
+  #
+  ($width,$height)=$geometry =~ /((?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/gi;
+  $width=$height unless $width > 0;
+  $height=$width unless $height > 0;
+  if ($geometry =~ /\^/)
+    {
+      #
+      # Minimum dimensions: the smaller one is scaled up to suit the larger.
+      #
+      $width=$height if $width < $height;
+      $height=$width;
+    }
   Error('Image area exceeds maximum allowable',Param('Name'))
-    if $1 && ((($2 || $1)*$1) > (1024*$MaxImageArea));
+    if ($width*$height) > (1024*$MaxImageArea);
 }
 
 #
@@ -980,6 +1009,7 @@ sub Annotate
     if Param('FontURL') =~ m{^https?://[^/]}i;
   $font="\@MagickStudio.ttf" if -e 'MagickStudio.ttf';
   $font=($image->QueryFont(Param('Font')))[10] unless -e 'MagickStudio.ttf';
+  $font=$DefaultFont unless length($font);
   $geometry='+0+0';
   $geometry=Param('Geometry') if Param('Geometry');
   $gravity=Param('Gravity');
@@ -994,7 +1024,7 @@ sub Annotate
     Param('InterwordSpacing');
   $rotate=0.0;
   $rotate=Param('Rotate') if Param('Rotate');
-  $scale='0.0, 0.0';
+  $scale='1.0, 1.0';
   $scale=Param('Scale') if Param('Scale');
   $stroke='none';
   $stroke=Param('Stroke') if Param('Stroke');
@@ -1349,13 +1379,13 @@ sub Colormap
   #
   grep($options{$_}++,$q->multi_param('Options'));
   $colors=Param('Parameter');
-  $dither='no';
+  $dither='None';
   $dither='Riemersma' if $options{'dither'};
   $global_colormap='false';
   $global_colormap='true' if $options{'global colormap'};
   $colorspace='sRGB';
-  $colorspace='Gray' if $options{'gray'};
   $colorspace=Param('Colorspace') if Param('Colorspace');
+  $colorspace='Gray' if $options{'gray'};
   $parameter=Param('Parameter');
   $transparent_color='none';
   $transparent_color=Param('TransparentColor') if
@@ -1392,7 +1422,8 @@ sub Colormap
       Error($status,Param('Name')) if $#$colorcube < 0;
       $image->Remap(image=>$colorcube);
     }
-  for ($levels=1; (($levels+1)*($levels+1)*($levels+1)) < $colors; $levels++)
+  for ($levels=1; ($levels < 256) &&
+       ((($levels+1)*($levels+1)*($levels+1)) < $colors); $levels++)
   {
   }
   $status=$image->OrderedDither($parameter) if $options{'ordered dither'};
@@ -1401,7 +1432,7 @@ sub Colormap
   $status=$image->Segment(colorspace=>$colorspace) if $options{'segment'};
   $status=$image->Kmeans($parameter) if $options{'kmeans'};
   $status=$image->Quantize(colors=>$colors,dither=>$dither,
-    colorspace=>$colorspace,'transparent-color'=>$transparent_color);
+    global=>$global_colormap,colorspace=>$colorspace,'transparent-color'=>$transparent_color);
   Error($status,Param('Name')) if "$status";
   #
   # Write image.
@@ -1610,7 +1641,8 @@ sub Compare
   $fuzz=Param('Fuzz') if Param('Fuzz');
   $difference_image=$image->Compare(image=>$compare,metric=>$metric,
     channel=>$channel,fuzz=>$fuzz);
-  $image=$difference_image if ref($difference_image);
+  Error($difference_image,Param('Name')) if !ref($difference_image);
+  $image=$difference_image;
   #
   # Write image.
   #
@@ -1709,8 +1741,8 @@ XXX
 #
 sub Composite
 {
-  my($color, $compose, $composite, $gravity, $geometry, $i, $image, $path,
-     $rotate, $slice, $status, $tile);
+  my(%blend, $color, $compose, $composite, $gravity, $geometry, $i, $image,
+     $path, $rotate, $slice, $status, $tile);
 
   #
   # Read image.
@@ -1738,7 +1770,7 @@ sub Composite
       for ($i=0; $image->[$i]; $i++)
       {
         $delay=$composite->[$i]->Get('delay');
-        $image->Set(delay=>$delay) if $delay;
+        $image->[$i]->Set(delay=>$delay) if $delay;
       }
     }
   $color='none';
@@ -1752,6 +1784,10 @@ sub Composite
   $rotate=Param('Rotate') if Param('Rotate');
   $tile=0;
   $tile=Param('Tile') eq 'on' if Param('Tile');
+  #
+  # A blend of zero (the form default) means the compose method's own default.
+  #
+  %blend=(blend=>Param('Blend')) if Param('Blend') =~ /[1-9]/;
   for ($i=0; $image->[$i]; $i++)
   {
     $slice=$composite->[$i % ($#$composite+1)];
@@ -1759,7 +1795,7 @@ sub Composite
       height=>$image->[$i]->Get('height')) if Param('Resize') eq 'on';
     $status=$image->[$i]->Composite(compose=>$compose,image=>$slice,
       gravity=>$gravity,geometry=>$geometry,rotate=>$rotate,color=>$color,
-      tile=>$tile);
+      tile=>$tile,%blend);
     Error($status,Param('Name')) if "$status";
   }
   #
@@ -1927,6 +1963,7 @@ sub Decorate
   $image->Set(compose=>$compose);
   $geometry='+0+0';
   $geometry=Param('Geometry') if Param('Geometry');
+  CheckImageArea($geometry);
   $color='none';
   $color=Param('Color') if Param('Color');
   $status=$image->Border(geometry=>$geometry,bordercolor=>$color,
@@ -2606,7 +2643,7 @@ sub Draw
   $points=CheckDrawPoints($primitive,$points);
   $rotate=0.0;
   $rotate=Param('Rotate') if Param('Rotate');
-  $scale='0.0, 0.0';
+  $scale='1.0, 1.0';
   $scale=Param('Scale') if Param('Scale');
   $skew_x=0.0;
   $skew_x=Param('SkewX') if Param('SkewX');
@@ -2971,6 +3008,9 @@ sub Effects
           $status=$image->Read($filename);
           Error($status,Param('Name')) if $#$image < 0;
         }
+      Error('Image extent exceeds maximum allowable',Param('Name'))
+        if (int($parameter)*$#$image*$image->Get('width')*
+            $image->Get('height')) > (1024*$MaxImageExtent);
       $morph_image=$image->Morph(frames=>$parameter);
       if (ref($morph_image))
         {
@@ -3107,8 +3147,8 @@ sub Effects
     Param('Option') eq 'wavelet denoise *';
   $status=$image->WhiteThreshold(threshold=>"$parameter",channel=>$channel) if
     Param('Option') eq 'white threshold *';
-  $status=$image->Set(page=>'0x0+0+0') if Param('Repage') eq 'on';
   Error($status,Param('Name')) if "$status";
+  $image->Set(page=>'0x0+0+0') if Param('Repage') eq 'on';
   #
   # Write image.
   #
@@ -3280,12 +3320,12 @@ sub Enhance
     Param('VirtualPixelMethod');
   $status=$image->AutoGamma() if Param('Option') eq 'auto-gamma';
   $status=$image->AutoLevel() if Param('Option') eq 'auto-level';
-  $status=$image->BrightnessContrast(geometry=>$parameter,channel=>$channel) if
+  $status=$image->BrightnessContrast(levels=>$parameter,channel=>$channel) if
     Param('Option') eq 'brightness-contrast *';
   $status=$image->CLAHE("$parameter") if Param('Option') eq 'clahe *';
   $status=$image->Contrast(sharpen=>'true') if Param('Option') eq 'spiff';
   $status=$image->Contrast(sharpen=>'false') if Param('Option') eq 'dull';
-  $status=$image->ContrastStretch(geometry=>$parameter,channel=>$channel) if
+  $status=$image->ContrastStretch(levels=>$parameter,channel=>$channel) if
     Param('Option') eq 'contrast-stretch *';
   $status=$image->Equalize(channel=>$channel) if Param('Option') eq
     'equalize';
@@ -3303,6 +3343,27 @@ sub Enhance
   $status=$image->Normalize(channel=>$channel) if Param('Option') eq
     'normalize';
   $status=$image->Negate(channel=>$channel) if Param('Option') eq 'negate';
+  if (Param('Option') eq 'retinex *')
+    {
+      my(%arguments, $spread);
+
+      #
+      # Multiscale retinex with a color boost.  The parameter is
+      # contrast[xbrightness][+max-blur][+number-blurs].
+      #
+      Error('Retinex requires a newer release of ImageMagick',Param('Name'))
+        unless HasRetinex();
+      Error('Invalid retinex parameter',
+        'expected contrast[xbrightness][+max-blur][+number-blurs], e.g. 1x1+240+3')
+        unless $parameter =~
+        /^\s*(?:\d+\.?\d*|\.\d+)(?:x(?:\d+\.?\d*|\.\d+)?)?(?:\+\d+(?:\.\d*)?(?:\+\d+)?)?\s*\z/i;
+      $spread=lc(Param('RetinexLevelSpread'));
+      $image->Set('retinex:level-spread'=>$spread)
+        if $spread =~ /^(?:balanced|low|high)\z/;
+      %arguments=(geometry=>$parameter);
+      $arguments{channel}=$channel if length($channel);
+      $status=$image->Retinex(%arguments);
+    }
   $status=$image->SigmoidalContrast(geometry=>$parameter,channel=>$channel) if
     Param('Option') eq 'sigmoidal-contrast *';
   Error($status,Param('Name')) if "$status";
@@ -3338,11 +3399,17 @@ sub EnhanceForm
     'linear-stretch *',
     'negate',
     'normalize',
+    'retinex *',
     'saturation *',
     'spiff',
     'sigmoidal-contrast *'
   ];
 
+  #
+  # Retinex is offered only if this ImageMagick release has it.
+  #
+  @{$OptionTypes[0]}=grep { $_ ne 'retinex *' } @{$OptionTypes[0]}
+    unless HasRetinex();
   #
   # Display Enhancement form.
   #
@@ -3399,6 +3466,15 @@ XXX
   print "<label for=\"Channel\"><a href=\"$DocumentDirectory/Channel.html\" target=\"help\" class=\"text-decoration-none\">Channel</a></label>\n";
   print "</div>\n";
   print "</div>\n";
+  if (HasRetinex())
+    {
+      print "<div class=\"col-md-6\">\n";
+      print "<div class=\"form-floating\">\n";
+      print $q->popup_menu(-class=>'form-select',-id=>'RetinexLevelSpread',-name=>'RetinexLevelSpread',-values=>['balanced','low','high'],-default=>'balanced'), "\n";
+      print "<label for=\"RetinexLevelSpread\">Retinex Level Spread</label>\n";
+      print "</div>\n";
+      print "</div>\n";
+    }
 
   print "</div>\n";
   print "</div>\n";
@@ -3743,7 +3819,7 @@ XXX
 
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-id=>'FunctionType',-name=>'FunctionType',-values=>[@functions],-default=>'Sin'), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'FunctionType',-name=>'FunctionType',-values=>[@functions],-default=>'Sinusoid'), "\n";
   print "<label for=\"FunctionType\">Function Type</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4533,7 +4609,7 @@ sub ResizeForm
   #
   # Display Resize form.
   #
-  Header(GetTitle($image));
+  Header(GetTitle(undef));
   print <<XXX;
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
@@ -5134,6 +5210,7 @@ sub Transform
   # Transform image.
   #
   $parameter=Param('Parameter');
+  CheckImageArea($parameter) if Param('Option') eq 'splice *';
   $image->Set(fuzz=>Param('Fuzz')) if Param('Fuzz');
   $image->Set(background=>Param('BackgroundColor'));
   $image->Set(gravity=>Param('Gravity'));
@@ -5388,10 +5465,15 @@ sub Upload
           $status=$image->Read('*');
           Error($status,Param('Name')) if $#$image < 0;
           $magick=$image->Get('magick');
+          #
+          # The work directory is published by the web server: do not leave
+          # files there exactly as a remote site sent them (e.g. scripted SVG).
+          #
+          unlink(grep { -f $_ } glob('*'));
           $image->Set(magick=>'mpc');
           $status=$image->Write('MagickStudio.dat');
           Error($status,Param('Name')) if "$status";
-          $format='';
+          $format='mpc:';
           chop($filename);
         }
       $filename=~s/[?#].*$//s;
@@ -5431,7 +5513,7 @@ sub Upload
       $status=$image->Write('MagickStudio.dat');
       Error($status,Param('Name')) if "$status";
       $filename=$meta;
-      $format='';
+      $format='mpc:';
       $scene='';
     }
   Error('Unable to read image file',$filename)
@@ -5869,7 +5951,8 @@ XXX
       $alpha=1.0-1.0*$alpha/(Image::Magick->QuantumRange);
       printf("<span class=\"ms-swatch me-1\" style=\"background:rgb(%.2f%%,%.2f%%,%.2f%%)\"></span>",
         $red,$green,$blue);
-      print $coalesce->QueryColorname("rgba($red,$green,$blue,$alpha%)");
+      print EscapeHTML($coalesce->QueryColorname(sprintf(
+        'rgba(%.6f%%,%.6f%%,%.6f%%,%.6f)',$red,$green,$blue,1.0-$alpha)));
       my $depth=$coalesce->Get('depth');
       my $matte=$coalesce->Get('matte');
       if ($depth <= 8)

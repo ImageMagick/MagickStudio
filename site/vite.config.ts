@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, statSync, createReadStream } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, createReadStream, writeFileSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
@@ -20,8 +20,14 @@ const mimeTypes: Record<string, string> = {
     '.svg': 'image/svg+xml',
 }
 
+// Excludes index.html because that redirects to the CGI version and would replace the index.html of this site.
 function helpPages(): string[] {
-    return readdirSync(appRoot).filter(name => name.endsWith('.html'))
+    return readdirSync(appRoot).filter(name => name.endsWith('.html') && name !== 'index.html')
+}
+
+// The CGI script does not exist on this site, so link to the root of the site instead.
+function readHelpPage(name: string): string {
+    return readFileSync(join(appRoot, name), 'utf8').replaceAll('href="./scripts/MagickStudio.cgi"', 'href="./"')
 }
 
 // Shares the help pages, stylesheets and images of the CGI version in ../app instead of duplicating them.
@@ -44,14 +50,18 @@ function shareAppFiles(): Plugin {
                 if (!isShared || !file.startsWith(appRoot + sep) || !existsSync(file) || !statSync(file).isFile())
                     return next()
                 res.setHeader('Content-Type', mimeTypes[extname(file).toLowerCase()] ?? 'application/octet-stream')
+                if (helpPages().includes(relative))
+                    return res.end(readHelpPage(relative))
                 createReadStream(file).pipe(res)
             })
         },
         closeBundle() {
             for (const folder of sharedFolders)
                 cpSync(join(appRoot, folder), join(outDir, folder), { recursive: true, filter: source => !source.endsWith('Makefile') })
-            for (const file of [...sharedFiles, ...helpPages()])
+            for (const file of sharedFiles)
                 cpSync(join(appRoot, file), join(outDir, file))
+            for (const page of helpPages())
+                writeFileSync(join(outDir, page), readHelpPage(page))
         },
     }
 }

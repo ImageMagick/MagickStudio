@@ -653,13 +653,14 @@ sub ValidateRequest
 }
 
 #
-# Ensure the requested image area is within bounds.
+# Ensure the requested image area is within bounds.  A percentage is relative
+# to the image it is applied to, so pass that image when there is one.
 #
 sub CheckImageArea
 {
-  my($geometry) = @_;
+  my($geometry, $image) = @_;
 
-  my($height, $width);
+  my($area, $frame_area, $height, $width);
 
   return unless defined($geometry);
   #
@@ -677,8 +678,51 @@ sub CheckImageArea
       $width=$height if $width < $height;
       $height=$width;
     }
+  $area=$width*$height;
+  if ($image && ($geometry =~ /%/))
+    {
+      #
+      # Scale the largest frame by the requested percentages.
+      #
+      $frame_area=0;
+      for my $frame (@$image)
+      {
+        my($columns, $rows)=$frame->Get('columns','rows');
+
+        $frame_area=$columns*$rows if ($columns*$rows) > $frame_area;
+      }
+      $area=$frame_area*$area/10000.0;
+    }
   Error('Image area exceeds maximum allowable',Param('Name'))
-    if ($width*$height) > (1024*$MaxImageArea);
+    if $area > (1024*$MaxImageArea);
+}
+
+#
+# Ensure the image area is within bounds after it is resampled to a density.
+#
+sub CheckResampleArea
+{
+  my($density, $image) = @_;
+
+  my($x_density, $y_density);
+
+  ($x_density,$y_density)=$density =~
+    /((?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)/gi;
+  $y_density=$x_density unless $y_density > 0;
+  for my $frame (@$image)
+  {
+    my($columns, $rows, $x_resolution, $y_resolution)=
+      $frame->Get('columns','rows','x-resolution','y-resolution');
+
+    #
+    # ImageMagick assumes 72 dots per inch if the image has no resolution.
+    #
+    $x_resolution=72.0 unless $x_resolution > 0;
+    $y_resolution=72.0 unless $y_resolution > 0;
+    Error('Image area exceeds maximum allowable',Param('Name'))
+      if ($columns*$x_density/$x_resolution)*($rows*$y_density/$y_resolution) >
+         (1024*$MaxImageArea);
+  }
 }
 
 #
@@ -1515,7 +1559,7 @@ XXX
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-id=>'Colorspace',-name=>'Colorspace',-values=>[@types],-default=>'sRGB'), "\n";
-  print "<label for=\"Colorspace\"><a href=\"$DocumentDirectory/Colorspace.html\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
+  print "<label for=\"Colorspace\"><a href=\"https://imagemagick.org/command-line-options/#colorspace\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
@@ -1713,7 +1757,7 @@ XXX
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-id=>'MetricType',-name=>'MetricType',-values=>[@types],-default=>'NCC'), "\n";
-  print "<label for=\"MetricType\"><a href=\"$DocumentDirectory/Metric.html\" target=\"help\" class=\"text-decoration-none\">Metric</a></label>\n";
+  print "<label for=\"MetricType\"><a href=\"$DocumentDirectory/Compare.html\" target=\"help\" class=\"text-decoration-none\">Metric</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
@@ -1963,7 +2007,7 @@ sub Decorate
   $image->Set(compose=>$compose);
   $geometry='+0+0';
   $geometry=Param('Geometry') if Param('Geometry');
-  CheckImageArea($geometry);
+  CheckImageArea($geometry,$image);
   $color='none';
   $color=Param('Color') if Param('Color');
   $status=$image->Border(geometry=>$geometry,bordercolor=>$color,
@@ -2335,6 +2379,11 @@ XXX
   # Image upload form.
   #
   RestoreQueryState(Param('SessionID'),Param('Path'),'FileTransfer');
+  #
+  # The saved state may describe an earlier conversion: transfer this one.
+  #
+  $q->param(-name=>'Name',-value=>$basename);
+  $q->param(-name=>'Magick',-value=>$format);
   print $q->start_form(-method=>'POST');
   print $q->hidden(-name=>'CacheID'), "\n";
   print $q->hidden(-name=>'SessionID'), "\n";
@@ -2433,7 +2482,7 @@ sub DownloadForm
 <div class="card shadow-sm border-0 mb-4">
   <div class="card-body p-4">
     <h1 class="h5 fw-bold mb-2">Download Image</h1>
-    <p class="text-secondary mb-0">Select an <a href="$DocumentDirectory/Download.html" target="help" class="text-decoration-none">output</a> format and configure attributes. Press <strong>Convert</strong> to convert and download the file.</p>
+    <p class="text-secondary mb-0">Select an <a href="$DocumentDirectory/Output.html" target="help" class="text-decoration-none">output</a> format and configure attributes. Press <strong>Convert</strong> to convert and download the file.</p>
   </div>
 </div>
 XXX
@@ -2579,7 +2628,7 @@ XXX
   print "<div class=\"col-md-3\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->textfield(-class=>'form-control',-id=>'Passphrase',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase'), "\n";
-  print "<label for=\"Passphrase\"><a href=\"$DocumentDirectory/Passphrase.html\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
+  print "<label for=\"Passphrase\"><a href=\"https://imagemagick.org/command-line-options/#encipher\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
@@ -3532,7 +3581,7 @@ sub ExpireFiles
   my(@files, $mtime, $now, $number_files);
 
   opendir(my $directory,$path) || return;
-  @files=grep { !/^\./ && !/^index\.html/ } readdir($directory);
+  @files=grep { !/^\./ && !/^index\.(?:html|php)\z/ } readdir($directory);
   closedir($directory);
   $now=time();
   $number_files=scalar(@files);
@@ -3711,8 +3760,21 @@ sub FileTransfer
   $request->header('Content-Type','C');
   $request->authorization_basic($username,$password);
   $request->proxy_authorization_basic($username,$password);
-  $image->Set(magick=>$format);
-  $request->content($image->ImageToBlob());
+  if (open(my $fh,'<:raw',"$path/$basename.$format"))
+    {
+      local $/;
+
+      #
+      # Send the file the visitor converted, with its quality, depth, etc.
+      #
+      $request->content(scalar(<$fh>));
+      close($fh);
+    }
+  else
+    {
+      $image->Set(magick=>$format);
+      $request->content($image->ImageToBlob());
+    }
   $response=$user_agent->request($request);
   Error('Unable to upload image',$response->status_line) unless
     $response->is_success;
@@ -3832,7 +3894,7 @@ XXX
   print "<div class=\"row g-3 mb-3\">\n";
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
-  print $q->popup_menu(-class=>'form-select',-id=>'MorphologyMethod',-name=>'MorphologyMethod',-values=>[@morph_methods]), "\n";
+  print $q->popup_menu(-class=>'form-select',-id=>'MorphologyMethod',-name=>'MorphologyMethod',-values=>[@morph_methods],-default=>'Dilate'), "\n";
   print "<label for=\"MorphologyMethod\">Morphology Method</label>\n";
   print "</div>\n";
   print "</div>\n";
@@ -4542,9 +4604,14 @@ sub Resize
   # Resize image.
   #
   $image->Set(gravity=>Param('Gravity'));
-  CheckImageArea(Param('Geometry'));
   $geometry='100%';
   $geometry=Param('Geometry') if Param('Geometry');
+  if (Param('Algorithm') eq 'resample *')
+    { CheckResampleArea($geometry,$image); }
+  elsif (Param('Algorithm') eq 'double size')
+    { CheckImageArea('200%',$image); }
+  elsif (Param('Algorithm') ne 'half size')
+    { CheckImageArea($geometry,$image); }
   $filter='Undefined';
   $filter=Param('FilterType') if Param('FilterType');
   $image->Set('filter:support'=>Param('SupportFactor'))
@@ -5210,7 +5277,7 @@ sub Transform
   # Transform image.
   #
   $parameter=Param('Parameter');
-  CheckImageArea($parameter) if Param('Option') eq 'splice *';
+  CheckImageArea($parameter,$image) if Param('Option') eq 'splice *';
   $image->Set(fuzz=>Param('Fuzz')) if Param('Fuzz');
   $image->Set(background=>Param('BackgroundColor'));
   $image->Set(gravity=>Param('Gravity'));
@@ -5357,7 +5424,7 @@ XXX
   print "<div class=\"col-md-4\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->popup_menu(-class=>'form-select',-id=>'Colorspace',-name=>'Colorspace',-values=>[@colorspace_types],-default=>'sRGB'), "\n";
-  print "<label for=\"Colorspace\"><a href=\"$DocumentDirectory/Colorspace.html\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
+  print "<label for=\"Colorspace\"><a href=\"https://imagemagick.org/command-line-options/#colorspace\" target=\"help\" class=\"text-decoration-none\">Colorspace</a></label>\n";
   print "</div>\n";
   print "</div>\n";
   print "</div>\n";
@@ -5729,7 +5796,7 @@ XXX
   print "<div class=\"col-md-6\">\n";
   print "<div class=\"form-floating\">\n";
   print $q->textfield(-class=>'form-control',-id=>'Passphrase',-name=>'Passphrase',-size=>25,-placeholder=>'Passphrase',-autocomplete=>'off'), "\n";
-  print "<label for=\"Passphrase\"><a href=\"$DocumentDirectory/Passphrase.html\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
+  print "<label for=\"Passphrase\"><a href=\"https://imagemagick.org/command-line-options/#encipher\" target=\"help\" class=\"text-decoration-none\">Passphrase</a></label>\n";
   print "</div>\n";
   print "</div>\n";
 
@@ -5775,7 +5842,7 @@ XXX
 sub View
 {
   my($basename, $bordercolor, $extent, @extents, $fill, $i, $image, $method,
-     $path, $points, $primitive, $status);
+     $path, $points, $primitive, $status, %tile);
 
   #
   # Read image.
@@ -5816,8 +5883,17 @@ sub View
       $fill=Param('Color') if Param('Color');
       if ($fill eq '@clipboard')
         {
-          $fill='@' . $DocumentRoot . $DocumentDirectory . '/clipboard/' .
-            Param('SessionID') . '.mpc';
+          my($tile);
+
+          #
+          # Paint with the clipboard image.
+          #
+          $tile=Image::Magick->new;
+          $status=$tile->Read($DocumentRoot . $DocumentDirectory .
+            '/clipboard/' . Param('SessionID') . '.mpc');
+          Error($status,Param('Name')) if $#$tile < 0;
+          %tile=(tile=>$tile);
+          $fill='none';
         }
       $bordercolor='none';
       $bordercolor=Param('BorderColor') if Param('BorderColor');
@@ -5825,7 +5901,7 @@ sub View
       Error('Unsupported paint method',$method)
         unless grep { $_ eq $method } OptionList('method');
       $status=$image->Draw(primitive=>$primitive,points=>$points,fill=>$fill,
-        bordercolor=>$bordercolor,method=>$method);
+        bordercolor=>$bordercolor,method=>$method,%tile);
       Error($status,Param('Name')) if "$status";
     }
   #

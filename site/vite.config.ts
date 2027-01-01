@@ -6,6 +6,8 @@ import { defineConfig, type Plugin } from 'vite'
 
 const appRoot = fileURLToPath(new URL('../app', import.meta.url))
 const sharedFolders = ['images', 'style']
+// Used by the help pages.
+const sharedFiles = ['assets/magickstudio.css', 'assets/magickstudio.js']
 
 const mimeTypes: Record<string, string> = {
     '.css': 'text/css',
@@ -13,6 +15,7 @@ const mimeTypes: Record<string, string> = {
     '.html': 'text/html',
     '.ico': 'image/x-icon',
     '.jpg': 'image/jpeg',
+    '.js': 'text/javascript',
     '.png': 'image/png',
     '.svg': 'image/svg+xml',
 }
@@ -36,7 +39,7 @@ function shareAppFiles(): Plugin {
                 if (!url.startsWith(base))
                     return next()
                 const relative = url.substring(base.length)
-                const isShared = sharedFolders.some(folder => relative.startsWith(`${folder}/`)) || helpPages().includes(relative)
+                const isShared = sharedFolders.some(folder => relative.startsWith(`${folder}/`)) || sharedFiles.includes(relative) || helpPages().includes(relative)
                 const file = resolve(appRoot, relative)
                 if (!isShared || !file.startsWith(appRoot + sep) || !existsSync(file) || !statSync(file).isFile())
                     return next()
@@ -47,8 +50,8 @@ function shareAppFiles(): Plugin {
         closeBundle() {
             for (const folder of sharedFolders)
                 cpSync(join(appRoot, folder), join(outDir, folder), { recursive: true, filter: source => !source.endsWith('Makefile') })
-            for (const page of helpPages())
-                cpSync(join(appRoot, page), join(outDir, page))
+            for (const file of [...sharedFiles, ...helpPages()])
+                cpSync(join(appRoot, file), join(outDir, file))
         },
     }
 }

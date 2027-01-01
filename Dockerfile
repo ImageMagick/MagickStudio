@@ -25,6 +25,7 @@ RUN set -eux; \
         fontconfig \
         ghostscript \
         libapache2-mod-php \
+        libcache-fastmmap-perl \
         libcgi-pm-perl \
         libcgi-fast-perl \
         libdigest-sha3-perl \
@@ -66,6 +67,7 @@ RUN set -eux; \
     ./configure \
         --disable-docs \
         --disable-static \
+        --with-fftw \
         --with-perl \
         --without-x; \
     make -j"$(nproc)"; \
@@ -94,6 +96,13 @@ COPY app/ ${STUDIO_ROOT}/
 RUN set -eux; \
     find "${STUDIO_ROOT}" -type f \( -name '*.cgi' -o -name '*.pm' -o -name '*.pl' \) -exec sed -i 's/\r$//' '{}' +; \
     chmod 755 "${STUDIO_ROOT}"/scripts/*.cgi; \
+    # Point the studio at the paths this image serves it from.
+    sed -i \
+        -e "s|^our \$DocumentRoot = '[^']*'|our \$DocumentRoot = '${DOCUMENT_ROOT}'|" \
+        -e "s|^our \$DocumentDirectory = '[^']*'|our \$DocumentDirectory = '${STUDIO_ROOT#"${DOCUMENT_ROOT}"}'|" \
+        "${STUDIO_ROOT}/scripts/MagickStudio.pm"; \
+    grep -qF "our \$DocumentRoot = '${DOCUMENT_ROOT}'" "${STUDIO_ROOT}/scripts/MagickStudio.pm"; \
+    perl -c "${STUDIO_ROOT}/scripts/MagickStudio.cgi"; \
     for dir in clipboard comments session_info tmp workarea; do \
         chown www-data:www-data "${STUDIO_ROOT}/${dir}"; \
         chmod 775 "${STUDIO_ROOT}/${dir}"; \

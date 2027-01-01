@@ -15,7 +15,7 @@ export async function renderDownload(container: HTMLElement) {
     const { formats } = await studio.initialize()
     const selectedFormat = formats.find(format => format === image.format) ?? formats.find(format => format === 'PNG') ?? formats[0]
     container.innerHTML = `
-<p class="lead">Select an ${help('Download', 'output')} format and quality. Press <code>download</code> to convert and save the completed image.</p>
+<p class="lead">Select an ${help('Output', 'output')} format and quality. Press <code>download</code> to convert and save the completed image.</p>
 <form id="downloadForm">
 <fieldset>
 <legend>Download Properties</legend>

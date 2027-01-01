@@ -62,8 +62,9 @@ INSTALL INSTRUCTIONS
   variables and change where appropriate.
 
   MagickStudio requires ImageMagick 6.4.1 and PerlMagick 5.8 or above.
-  These Perl packages CGI.pm (version 2.72 or above), LWP, and MD5 are also
-  required.  These are available from CPAN (http://www.perl.com/CPAN/).
+  These Perl packages are also required: CGI.pm (version 2.72 or above),
+  CGI::Fast, Cache::FastMmap, Digest::SHA3, LWP, and LWP::Protocol::https.
+  These are available from CPAN (https://www.cpan.org/).
 
   Type
 
